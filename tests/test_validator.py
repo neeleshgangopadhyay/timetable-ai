@@ -1,5 +1,5 @@
 from core.model import Event, Placement, Problem, Resource, TimeGrid
-from core.validator import validate
+from core.validator import check_complete, validate
 
 
 def make_problem() -> Problem:
@@ -79,8 +79,29 @@ def test_detects_pin_violation():
 def test_detects_day_spill():
     problem = make_problem()
     assignment = {
-        "dbms": Placement(23, "lab1"),    # needs atoms 23 and 24 → off the day
+        "dbms": Placement(23, "lab1"),    # needs atoms 23 and 24 -> off the day
         "os": Placement(0, "lab1"),
     }
     result = validate(problem, assignment)
     assert any(v.kind == "day_spill" for v in result.violations)
+
+
+def test_partial_assignment_is_not_a_violation():
+    """Solvers evaluate partial assignments constantly; validate() must allow them."""
+    problem = make_problem()
+    result = validate(problem, {"dbms": Placement(0, "lab1")})
+    assert result.is_feasible
+
+
+def test_check_complete_flags_missing_events():
+    problem = make_problem()
+    violations = check_complete(problem, {"dbms": Placement(0, "lab1")})
+    assert len(violations) == 1
+    assert violations[0].kind == "incomplete"
+    assert "os" in violations[0].detail
+
+
+def test_check_complete_passes_when_all_placed():
+    problem = make_problem()
+    assignment = {"dbms": Placement(0, "lab1"), "os": Placement(2, "lab1")}
+    assert check_complete(problem, assignment) == []

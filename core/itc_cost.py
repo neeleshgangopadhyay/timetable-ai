@@ -10,12 +10,18 @@ Official penalty weights, from the competition technical report:
 These exact weights matter: a different weighting produces numbers that cannot
 be compared against published results, which would defeat the point of
 benchmarking at all.
+
+Partial-assignment semantics: every function here scores only what is placed.
+Charging for unplaced lectures would make the cost dominated by what's missing
+rather than by the quality of what's there, and placing a lecture anywhere
+would then look like an improvement — destroying the cost's value as a search
+signal. Completeness is a hard check (validator.check_complete).
 """
 
 from dataclasses import dataclass
 
-from core.model import Assignment
 from core.itc import ItcInstance
+from core.model import Assignment
 
 W_ROOM_CAPACITY = 1
 W_MIN_WORKING_DAYS = 5
@@ -62,15 +68,19 @@ def room_capacity_cost(instance: ItcInstance, assignment: Assignment) -> int:
 
 
 def min_working_days_cost(instance: ItcInstance, assignment: Assignment) -> int:
-    """5 points per day short of the course's required spread."""
+    """
+    5 points per day short of the course's required spread.
+
+    Only courses with at least one placed lecture are scored — see the
+    partial-assignment note at the top of this module.
+    """
     grid = instance.problem.grid
     cost = 0
     for course in instance.courses.values():
-        days = {
-            grid.day_period(assignment[eid].start_atom)[0]
-            for eid in course.lecture_event_ids
-            if eid in assignment
-        }
+        placed = [eid for eid in course.lecture_event_ids if eid in assignment]
+        if not placed:
+            continue
+        days = {grid.day_period(assignment[eid].start_atom)[0] for eid in placed}
         cost += max(0, course.min_working_days - len(days))
     return cost * W_MIN_WORKING_DAYS
 
@@ -97,7 +107,7 @@ def curriculum_compactness_cost(instance: ItcInstance, assignment: Assignment) -
                     occupied.add(assignment[event_id].start_atom)
 
         for atom in occupied:
-            day, period = grid.day_period(atom)
+            _, period = grid.day_period(atom)
             has_before = period > 0 and (atom - 1) in occupied
             has_after = period < grid.atoms_per_day - 1 and (atom + 1) in occupied
             if not has_before and not has_after:

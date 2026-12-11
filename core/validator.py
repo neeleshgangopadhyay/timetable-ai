@@ -15,7 +15,7 @@ from core.model import Assignment, Problem
 class Violation:
     """One broken hard constraint, with enough detail to explain it to a human."""
 
-    kind: str          # "double_booking" | "pinned" | "domain" | "day_spill" | "room"
+    kind: str          # double_booking | pinned | domain | day_spill | room | incomplete
     detail: str
     event_ids: tuple[str, ...]
 
@@ -67,7 +67,7 @@ def find_double_bookings(problem: Problem, assignment: Assignment) -> list[Viola
                 key = (resource_id, atom)
                 other = occupancy.get(key)
                 if other is not None:
-                    day, period = problem.grid.day_period(atom)
+                    day, _ = problem.grid.day_period(atom)
                     resource = problem.resources.get(resource_id)
                     name = resource.name if resource else resource_id
                     violations.append(
@@ -111,7 +111,10 @@ def check_domains(problem: Problem, assignment: Assignment) -> list[Violation]:
     violations = []
     for event_id, placement in assignment.items():
         event = problem.events[event_id]
-        if event.allowed_atoms is not None and placement.start_atom not in event.allowed_atoms:
+        if (
+            event.allowed_atoms is not None
+            and placement.start_atom not in event.allowed_atoms
+        ):
             violations.append(
                 Violation(
                     kind="domain",
@@ -189,10 +192,35 @@ def check_rooms(problem: Problem, assignment: Assignment) -> list[Violation]:
     return violations
 
 
+def check_complete(problem: Problem, assignment: Assignment) -> list[Violation]:
+    """
+    Every event must be placed.
+
+    Deliberately NOT part of validate(): solvers evaluate partial assignments
+    constantly, and flagging those as invalid would be noise. Call this only
+    when checking a final answer.
+    """
+    missing = [eid for eid in problem.events if eid not in assignment]
+    if not missing:
+        return []
+    shown = ", ".join(missing[:5])
+    suffix = f" (and {len(missing) - 5} more)" if len(missing) > 5 else ""
+    return [
+        Violation(
+            kind="incomplete",
+            detail=f"{len(missing)} event(s) not placed: {shown}{suffix}",
+            event_ids=tuple(missing),
+        )
+    ]
+
+
 def validate(problem: Problem, assignment: Assignment) -> ValidationResult:
     """
-    Run every hard check. Soft-constraint scoring arrives with the ITC adapter;
-    for now soft_cost stays 0 so the shape of the result is already stable.
+    Run every hard check that applies to a partial OR complete assignment.
+
+    Completeness is excluded on purpose — call check_complete separately when
+    verifying a final answer. Soft-constraint scoring is format-specific and
+    lives alongside its adapter (see core/itc_cost.py).
     """
     violations: list[Violation] = []
     violations += check_day_spill(problem, assignment)
