@@ -221,10 +221,30 @@ def _assign_rooms(
 
     Events occupying the same atom compete for rooms; events in different atoms
     do not. So this is not one big matching but many small independent ones —
-    which is the main reason Kuhn's is ample (see solver/matching.py).
+    the main reason Kuhn's is ample (see solver/matching.py).
 
     A multi-atom event must hold the SAME room for its whole run, so it is
     matched at its first atom and that room is then reserved across the rest.
+
+    ROOM PREFERENCE. Kuhn's maximises the NUMBER of events matched, not the
+    QUALITY of the match — any maximum matching will do, and left to itself it
+    takes whichever room it reaches first. That is how a 42-student lecture
+    ends up in a 32-seat room while a 50-seat room sits empty.
+
+    We can't fix that by changing the algorithm (cardinality is what makes the
+    assignment valid), but we can steer which maximum matching it finds, by
+    ordering each event's candidate rooms best-fit-first:
+
+        key = (overflow, wasted seats)
+
+    so a room that fits is always preferred to one that doesn't, and among
+    rooms that fit, the snuggest wins — which leaves the big rooms free for
+    the big classes still to be placed.
+
+    This is a heuristic, not an optimum. Genuinely minimising capacity cost
+    would need a min-cost bipartite matching (Hungarian). That is a worthwhile
+    Phase 4 upgrade if the measured capacity penalty justifies the complexity;
+    this ordering is roughly fifteen lines and captures most of the benefit.
     """
     grid = problem.grid
     rooms = problem.rooms()
@@ -243,12 +263,13 @@ def _assign_rooms(
     for atom in sorted(events_at_atom):
         event_ids = events_at_atom[atom]
 
-        # Most constrained first: fewest eligible rooms, then longest duration
-        # (a long event locks a room for several atoms, so place it early).
-        def constraint_key(eid: str) -> tuple[int, int]:
+        # Most constrained first: fewest eligible rooms, then biggest class
+        # (a big class has fewer rooms that fit, so it should pick early),
+        # then longest duration, then id for determinism.
+        def constraint_key(eid: str) -> tuple[int, int, int, str]:
             event = problem.events[eid]
             eligible = sum(1 for r in rooms if r.capacity >= event.min_capacity)
-            return (eligible, -event.duration_atoms)
+            return (eligible, -event.expected_attendance, -event.duration_atoms, eid)
 
         event_ids.sort(key=constraint_key)
 
@@ -256,13 +277,23 @@ def _assign_rooms(
         for eid in event_ids:
             event = problem.events[eid]
             span = event.occupied_atoms(placed[eid].start_atom, grid)
+
             usable = [
-                room.id
+                room
                 for room in rooms
                 if room.capacity >= event.min_capacity
                 and not any(room.id in reserved.get(a, ()) for a in span)
             ]
-            candidates[eid] = usable
+
+            # best fit first: no overflow beats overflow; then least waste
+            usable.sort(
+                key=lambda room, ev=event: (
+                    max(0, ev.expected_attendance - room.capacity),
+                    room.capacity,
+                    room.id,
+                )
+            )
+            candidates[eid] = [room.id for room in usable]
 
         matching, paths = max_bipartite_matching(event_ids, candidates)
         stats.matching_calls += 1

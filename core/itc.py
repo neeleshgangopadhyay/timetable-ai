@@ -169,6 +169,7 @@ def parse_itc_text(text: str) -> ItcInstance:
                 allowed_atoms=set(allowed),
                 needs_room=True,
                 min_capacity=0,                     # capacity is SOFT in ITC-2007
+                expected_attendance=course.num_students,
             )
             course.lecture_event_ids.append(event_id)
             course_of_event[event_id] = course.id

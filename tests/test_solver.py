@@ -76,6 +76,46 @@ def test_matching_augments_through_an_occupied_room():
     assert paths == 2
 
 
+# --- room preference ---
+
+def test_big_class_gets_the_big_room():
+    """Cardinality matching alone would pick arbitrarily; ordering must prefer fit."""
+    problem = Problem(
+        grid=TimeGrid(days=1, atoms_per_day=2),
+        resources={
+            "small": Resource(id="small", name="Small", kind="room", capacity=20),
+            "big": Resource(id="big", name="Big", kind="room", capacity=50),
+        },
+        events={
+            "lecture": Event(
+                id="lecture", name="Big lecture",
+                needs_room=True, expected_attendance=40,
+            ),
+        },
+    )
+    result = solve_dsatur(problem)
+    assert result.assignment["lecture"].room_id == "big"
+
+
+def test_snuggest_fitting_room_is_preferred():
+    """A 15-person class should not take the 50-seat room if a 20-seat one fits."""
+    problem = Problem(
+        grid=TimeGrid(days=1, atoms_per_day=2),
+        resources={
+            "small": Resource(id="small", name="Small", kind="room", capacity=20),
+            "big": Resource(id="big", name="Big", kind="room", capacity=50),
+        },
+        events={
+            "tutorial": Event(
+                id="tutorial", name="Tutorial",
+                needs_room=True, expected_attendance=15,
+            ),
+        },
+    )
+    result = solve_dsatur(problem)
+    assert result.assignment["tutorial"].room_id == "small"
+
+
 # --- end to end ---
 
 def test_solves_toy_instance_feasibly():

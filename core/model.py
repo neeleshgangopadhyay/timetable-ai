@@ -10,11 +10,11 @@ Design notes (the "why", for when you have to defend this):
    fixed-period model cannot express — and retrofitting variable durations
    onto a fixed-period model means rewriting the solver.
 
-2. RESOURCES UNIFY PEOPLE AND ROOMS. A resource is anything whose time can
-   be occupied. This collapses five special cases into one constraint:
-   teacher clash, student clash, room clash, the principal who also teaches,
-   and the student who is also a lab assistant. One rule: no resource may be
-   in two events at once.
+2. RESOURCES UNIFY PEOPLE AND ROOMS. A resource is anything whose time can be
+   occupied. This collapses five special cases into one constraint: teacher
+   clash, student clash, room clash, the principal who also teaches, and the
+   student who is also a lab assistant. One rule: no resource may be in two
+   events at once.
 
 3. ATOMS ARE A FLAT INDEX across the whole week, not (day, period) pairs.
    Solvers want to treat a timeslot as a single integer — graph colouring
@@ -93,6 +93,12 @@ class Event:
     resource_ids holds every resource that must be present: the teacher and
     the student group. The room is NOT here — it is chosen per-placement,
     because room assignment is a separate step (bipartite matching).
+
+    min_capacity vs expected_attendance: the first is a hard floor (a chemistry
+    practical cannot happen in a room without benches, whatever the headcount);
+    the second is how many people turn up, used to prefer rooms that fit when
+    overflow is merely penalised rather than forbidden. ITC-2007 treats capacity
+    as soft, so it sets min_capacity=0 and expected_attendance=<students>.
     """
 
     id: str
@@ -102,7 +108,8 @@ class Event:
     allowed_atoms: set[int] | None = None   # None = any atom; else the domain
     pinned_atom: int | None = None          # nap/lunch: immovable
     needs_room: bool = True
-    min_capacity: int = 0                   # smallest room that will do
+    min_capacity: int = 0                   # smallest room that will DO (hard)
+    expected_attendance: int = 0            # how many actually show up (soft)
 
     def occupied_atoms(self, start_atom: int, grid: TimeGrid) -> list[int]:
         """
