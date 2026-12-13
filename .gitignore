@@ -6,3 +6,5 @@ venv/
 *.db
 .pytest_cache/
 results/
+data/itc2007/*.ctt
+data/synthetic/
