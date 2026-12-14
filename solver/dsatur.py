@@ -48,6 +48,19 @@ class SolveStats:
     repair_moves: int = 0
     elapsed_seconds: float = 0.0
 
+    # Search counters (Phase 3). DSATUR is greedy and leaves these at zero;
+    # they are here rather than in a separate class so one benchmark table can
+    # hold every algorithm's row without special-casing the columns.
+    nodes_expanded: int = 0
+    backtracks: int = 0
+    domain_wipeouts: int = 0
+    values_pruned: int = 0
+    propagation_calls: int = 0
+    search_exhausted: bool = False
+    budget_exceeded: bool = False
+    impossible_events: int = 0
+    fell_back_to_seed: bool = False
+
     def __str__(self) -> str:
         return (
             f"placed={self.events_placed} unplaced={self.events_unplaced} "
