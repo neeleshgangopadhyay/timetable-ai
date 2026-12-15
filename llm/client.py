@@ -16,20 +16,21 @@ WHY NOT AN SDK. Three reasons, in order of weight.
   3. Provider independence comes free. Groq, OpenRouter, Google's Gemini
      endpoint and OpenAI all speak the same chat-completions shape, so one
      request body plus a configurable base URL reaches any of them. Switching
-     provider is two environment variables, not a rewrite. That matters here
-     because free tiers move around: pick whichever has quota today.
+     provider is two environment variables, not a rewrite.
 
-WHAT THIS DELIBERATELY DOES. Retries on 429 and 5xx with exponential backoff
-and jitter, because rate limits are the normal case on a free tier, not an
-exception. Fails fast on every other 4xx, because retrying a malformed request
-just burns quota and hides the bug. Times out explicitly, because a hung
-request in a web handler is how a server dies.
+THE PRICE OF ROLLING YOUR OWN, PAID ON 2026-12-15. An SDK sets a User-Agent for
+you. urllib sends "Python-urllib/3.x", and Cloudflare — which fronts
+api.groq.com — rejects that signature with 403 before the request reaches the
+API at all, so a perfectly good key looks revoked. Hence USER_AGENT below and
+the test that asserts it is actually sent. This is the real trade: no
+dependency, but every convenience an SDK provides has to be provided here, and
+you find out which ones those are by hitting them.
 
-AND THE ONE THING IT CANNOT CLAIM. The HTTP path is tested against a stubbed
-transport, not a live provider — request construction, response parsing and
-retry behaviour are all verified; actual network calls are not. That is an
-honest gap until a key exists, and `FakeChatClient` is what keeps every other
-part of this phase testable in the meantime.
+WHAT THIS DELIBERATELY DOES. Retries 429 and 5xx with exponential backoff and
+jitter, because rate limits are the normal case on a free tier. Fails fast on
+every other 4xx, because retrying a malformed request burns quota and hides the
+bug. Times out explicitly. And reports the provider's own error text — JSON or
+not — because a bare status line is not a diagnosis.
 
 Configure with a git-ignored .env file in the repo root:
     LLM_API_KEY=...
@@ -52,6 +53,12 @@ from typing import Callable, Protocol
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+# Load-bearing, not cosmetic. See the module docstring: without this, Cloudflare
+# returns 403 to urllib's default signature before Groq sees the key. Naming the
+# project and linking to it is also simply what a courteous HTTP client does —
+# it tells an operator who is calling them and where to complain.
+USER_AGENT = "timetable-ai/0.1 (+https://github.com/neeleshgangopadhyay/timetable-ai)"
 
 
 def _load_dotenv(path: str | Path = ".env") -> None:
@@ -212,6 +219,7 @@ class HttpChatClient:
         max_attempts: int = 3,
         temperature: float = 0.0,
         max_tokens: int = 1200,
+        user_agent: str = USER_AGENT,
         sleep: Callable[[float], None] = time.sleep,
         opener: Callable[..., object] = urllib.request.urlopen,
     ) -> None:
@@ -224,6 +232,7 @@ class HttpChatClient:
         # output changes run to run cannot be benchmarked.
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.user_agent = user_agent
         self._sleep = sleep
         self._opener = opener      # injected so tests can stub the transport
 
@@ -267,6 +276,8 @@ class HttpChatClient:
                 method="POST",
                 headers={
                     "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": self.user_agent,
                     "Authorization": f"Bearer {self.api_key}",
                 },
             )
@@ -283,6 +294,7 @@ class HttpChatClient:
                 if exc.code != 429 and exc.code < 500:
                     raise LlmError(
                         f"HTTP {exc.code} from provider: {exc.reason}"
+                        f"{self._provider_message(exc)}"
                     ) from exc
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
                 last_error = exc
@@ -296,6 +308,42 @@ class HttpChatClient:
         raise LlmError(
             f"giving up after {self.max_attempts} attempts: {last_error}"
         ) from last_error
+
+    @staticmethod
+    def _provider_message(exc: urllib.error.HTTPError) -> str:
+        """
+        Pull whatever explanation the far end offered out of an error response.
+
+        Returns JSON's error.message when the body is Groq's own format, and
+        the RAW TEXT otherwise. That fallback is the whole lesson of the 1010
+        incident: the first version of this method parsed JSON and returned ""
+        for anything else, so a Cloudflare body reading "error code: 1010" —
+        the one string that named the cause — was silently discarded, and a
+        solved problem looked like a mystery for two more rounds.
+
+        Do not narrow this back to JSON only. The errors worth diagnosing are
+        precisely the ones that did not come from the service you were aiming
+        at, and those never arrive in its format.
+
+        The broad except is deliberate: failing to read a diagnostic must never
+        mask the error being diagnosed.
+        """
+        try:
+            raw = exc.read().decode("utf-8", errors="replace").strip()
+        except Exception:
+            return ""
+        if not raw:
+            return ""
+
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return f" — {raw[:200]}"
+
+        detail = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(detail, dict):
+            detail = detail.get("message")
+        return f" — {detail}" if detail else f" — {raw[:200]}"
 
     def _parse(self, payload: dict, seconds: float, attempts: int) -> ChatReply:
         try:

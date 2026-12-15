@@ -7,7 +7,7 @@ putting the seam at a one-method interface: the parts of this phase that could
 be *wrong* (prompt construction, parsing, faithfulness, verification, fallback)
 are all on this side of it.
 
-The three that matter most:
+The four that matter most:
   test_invented_constraints_are_dropped_not_shown — a plausible wrong answer is
   the characteristic failure of a language model, and showing a user a teacher
   who is not implicated is worse than showing them nothing.
@@ -16,6 +16,8 @@ The three that matter most:
   that makes verification more than decoration.
   test_deleting_the_llm_still_tells_the_truth — the system must degrade to
   blunt-but-correct, never to an error.
+  test_client_identifies_itself_in_its_user_agent — the only test here written
+  in response to a live failure rather than ahead of one.
 """
 
 import json
@@ -367,6 +369,34 @@ def test_client_sends_a_well_formed_openai_compatible_request():
     assert captured["body"]["temperature"] == 0.0, "eval harnesses need determinism"
     assert reply.prompt_tokens == 11 and reply.completion_tokens == 7
     assert reply.total_tokens == 18
+
+
+def test_client_identifies_itself_in_its_user_agent():
+    """
+    Load-bearing, not cosmetic. api.groq.com is fronted by Cloudflare, which
+    rejects urllib's default Python-urllib/3.x signature with a 403 *before*
+    Groq reads the key — so a correct key looks revoked, and the body that
+    names the cause is not even JSON. Cost a live debugging round on
+    2026-12-15, and is the one test in this file written after a failure
+    rather than ahead of one.
+
+    Asserted three ways on purpose: that a header is sent at all, that it is
+    not the urllib default, and that it names this project. A refactor that
+    drops the header fails here instead of in production.
+    """
+    captured = {}
+
+    def opener(request, timeout=None):
+        captured["agent"] = request.get_header("User-agent")
+        captured["accept"] = request.get_header("Accept")
+        return _StubResponse(_ok_payload())
+
+    HttpChatClient(api_key="k", opener=opener).complete("s", "u")
+
+    assert captured["agent"]
+    assert "Python-urllib" not in captured["agent"]
+    assert "timetable-ai" in captured["agent"]
+    assert captured["accept"] == "application/json"
 
 
 def test_client_retries_a_rate_limit_and_then_succeeds():
