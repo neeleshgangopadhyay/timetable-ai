@@ -31,10 +31,10 @@ retry behaviour are all verified; actual network calls are not. That is an
 honest gap until a key exists, and `FakeChatClient` is what keeps every other
 part of this phase testable in the meantime.
 
-Configure with:
-    set LLM_BASE_URL=https://api.groq.com/openai/v1
-    set LLM_MODEL=openai/gpt-oss-120b
-    set LLM_API_KEY=...
+Configure with a git-ignored .env file in the repo root:
+    LLM_API_KEY=...
+Base URL and model fall back to the defaults below, so for Groq the key alone
+is enough. An environment variable always overrides the file.
 """
 
 from __future__ import annotations
@@ -47,10 +47,45 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Protocol
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+
+def _load_dotenv(path: str | Path = ".env") -> None:
+    """
+    Load KEY=value pairs from a .env file into the environment.
+
+    Twenty lines of standard library instead of python-dotenv, for the same
+    reason the HTTP client is urllib: a dependency whose entire job is
+    splitting on "=" is not worth a wheel that might not build here.
+
+    An existing environment variable always WINS over the file. That
+    precedence is deliberate, and it is what makes this safe to call
+    unconditionally: in Docker or CI the real secret arrives through the
+    environment, and a stale .env someone forgot to delete must not silently
+    override it. The file is a developer convenience; the environment is the
+    deployment truth.
+
+    A missing or unreadable file is not an error — it is the normal case on a
+    machine that configures the environment directly.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
 
 
 class LlmError(RuntimeError):
@@ -194,10 +229,12 @@ class HttpChatClient:
 
     @classmethod
     def from_env(cls, **overrides) -> HttpChatClient:
+        _load_dotenv()
         key = os.environ.get("LLM_API_KEY", "")
         if not key:
             raise LlmError(
-                "LLM_API_KEY is not set. Any OpenAI-compatible provider works — "
+                "LLM_API_KEY is not set. Put it in a .env file (git-ignored) or "
+                "set it in the environment. Any OpenAI-compatible provider works — "
                 "set LLM_BASE_URL and LLM_MODEL to match it."
             )
         return cls(

@@ -1,11 +1,11 @@
 """
 Tests for the LLM explanation layer (Phase 7b).
 
-Every test runs against FakeChatClient, so none of them touches a network or
-needs an API key — including CI. That is the point of putting the seam at a
-one-method interface: the parts of this phase that could be *wrong* (prompt
-construction, parsing, faithfulness, verification, fallback) are all on this
-side of it.
+Every test runs against FakeChatClient or a stubbed transport, so none of them
+touches a network or needs an API key — including CI. That is the point of
+putting the seam at a one-method interface: the parts of this phase that could
+be *wrong* (prompt construction, parsing, faithfulness, verification, fallback)
+are all on this side of it.
 
 The three that matter most:
   test_invented_constraints_are_dropped_not_shown — a plausible wrong answer is
@@ -19,11 +19,19 @@ The three that matter most:
 """
 
 import json
+import os
 import urllib.error
 
 from core.constraints import extract_unavailability
 from core.itc import parse_itc_text
-from llm.client import ChatReply, FakeChatClient, HttpChatClient, LlmError, LlmStats
+from llm.client import (
+    ChatReply,
+    FakeChatClient,
+    HttpChatClient,
+    LlmError,
+    LlmStats,
+    _load_dotenv,
+)
 from llm.explain import (
     build_prompt,
     explain_conflict,
@@ -436,16 +444,54 @@ def test_stats_report_nearest_rank_percentiles():
     assert stats.prompt_tokens == 5
 
 
-def test_missing_api_key_says_what_to_set():
-    import os
+def test_missing_api_key_says_what_to_set(tmp_path, monkeypatch):
+    """
+    Runs in an empty directory on purpose.
 
-    saved = os.environ.pop("LLM_API_KEY", None)
+    from_env() now reads a .env file from the working directory, so without the
+    chdir this test would pass in CI and fail on any machine that actually has a
+    key configured — the worst kind of test, one whose verdict depends on the
+    developer's filesystem rather than on the code.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
     try:
         HttpChatClient.from_env()
     except LlmError as exc:
         assert "LLM_API_KEY" in str(exc)
     else:
         raise AssertionError("expected LlmError")
-    finally:
-        if saved is not None:
-            os.environ["LLM_API_KEY"] = saved
+
+
+# --- the .env loader -------------------------------------------------------
+
+
+def test_dotenv_fills_a_missing_variable(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        'LLM_API_KEY="from_file"\n# a comment\n\nLLM_MODEL=some/model\n'
+    )
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+
+    _load_dotenv(env_file)
+
+    assert os.environ["LLM_API_KEY"] == "from_file"
+    assert os.environ["LLM_MODEL"] == "some/model"
+
+
+def test_a_real_environment_variable_beats_the_file(tmp_path, monkeypatch):
+    """
+    Precedence matters in deployment: in Docker or CI the real secret arrives
+    through the environment, and a stale .env must never override it. Getting
+    this backwards is silent — the wrong credential is used and everything
+    still appears to work until it doesn't.
+    """
+    env_file = tmp_path / ".env"
+    env_file.write_text("LLM_API_KEY=the_file_value_must_lose\n")
+    monkeypatch.setenv("LLM_API_KEY", "the_environment_value_must_win")
+
+    _load_dotenv(env_file)
+
+    assert os.environ["LLM_API_KEY"] == "the_environment_value_must_win"
