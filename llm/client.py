@@ -1,0 +1,277 @@
+r"""
+A minimal chat client, provider-agnostic and dependency-free.
+
+WHY NOT AN SDK. Three reasons, in order of weight.
+
+  1. The managed-Windows constraint. Every dependency is a wheel that might not
+     build on Python 3.14, and this project's standing rule has been to install
+     the minimum as late as possible. `urllib.request` is in the standard
+     library and cannot fail to install.
+
+  2. Phase 7c needs the instrumentation anyway. Latency percentiles, token
+     counts, cost per request, timeout and retry rates — those are the metrics
+     the eval harness reports, and wrapping an SDK to collect them is more code
+     than making the call directly.
+
+  3. Provider independence comes free. Groq, OpenRouter, Google's Gemini
+     endpoint and OpenAI all speak the same chat-completions shape, so one
+     request body plus a configurable base URL reaches any of them. Switching
+     provider is two environment variables, not a rewrite. That matters here
+     because free tiers move around: pick whichever has quota today.
+
+WHAT THIS DELIBERATELY DOES. Retries on 429 and 5xx with exponential backoff
+and jitter, because rate limits are the normal case on a free tier, not an
+exception. Fails fast on every other 4xx, because retrying a malformed request
+just burns quota and hides the bug. Times out explicitly, because a hung
+request in a web handler is how a server dies.
+
+AND THE ONE THING IT CANNOT CLAIM. The HTTP path is tested against a stubbed
+transport, not a live provider — request construction, response parsing and
+retry behaviour are all verified; actual network calls are not. That is an
+honest gap until a key exists, and `FakeChatClient` is what keeps every other
+part of this phase testable in the meantime.
+
+Configure with:
+    set LLM_BASE_URL=https://api.groq.com/openai/v1
+    set LLM_MODEL=openai/gpt-oss-120b
+    set LLM_API_KEY=...
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Callable, Protocol
+
+DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+
+class LlmError(RuntimeError):
+    """A call that failed in a way retrying will not fix, or ran out of attempts."""
+
+
+@dataclass
+class ChatReply:
+    text: str
+    model: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    seconds: float = 0.0
+    attempts: int = 1
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass
+class LlmStats:
+    """Accumulated across calls. This is Phase 7c's second metric family."""
+
+    calls: int = 0
+    failures: int = 0
+    retries: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    seconds: float = 0.0
+    latencies: list[float] = field(default_factory=list)
+
+    def record(self, reply: ChatReply) -> None:
+        self.calls += 1
+        self.retries += reply.attempts - 1
+        self.prompt_tokens += reply.prompt_tokens
+        self.completion_tokens += reply.completion_tokens
+        self.seconds += reply.seconds
+        self.latencies.append(reply.seconds)
+
+    def percentile(self, p: float) -> float:
+        """
+        Nearest-rank percentile. No numpy, and no interpolation: with a handful
+        of samples an interpolated p95 is a fiction, whereas nearest-rank at
+        least names a request that actually happened.
+
+        The rank is a CEILING, not a round. Written with round() first, and a
+        test caught it: Python rounds half to even, so round(2.5) is 2, which
+        makes the p50 of five samples the second-smallest instead of the
+        middle one. Percentile definitions use ceil(p/100 * n) precisely to
+        avoid that class of off-by-one.
+        """
+        if not self.latencies:
+            return 0.0
+        ordered = sorted(self.latencies)
+        rank = math.ceil(p / 100 * len(ordered))
+        index = max(0, min(len(ordered) - 1, rank - 1))
+        return ordered[index]
+
+    def __str__(self) -> str:
+        return (
+            f"calls={self.calls} failures={self.failures} retries={self.retries} "
+            f"tokens={self.prompt_tokens}+{self.completion_tokens} "
+            f"p50={self.percentile(50):.2f}s p95={self.percentile(95):.2f}s"
+        )
+
+
+class ChatClient(Protocol):
+    """
+    The seam between the project and any language model.
+
+    Narrow on purpose: one method, plain strings in and out. Everything that
+    makes the explanation layer trustworthy — prompt construction, response
+    parsing, faithfulness checking, fix validation — sits on this side of the
+    seam and is testable without a network.
+    """
+
+    def complete(self, system: str, user: str) -> ChatReply: ...
+
+
+class FakeChatClient:
+    """
+    A scripted client for tests. Not a mock of an SDK — a real implementation of
+    the same interface, so tests written against it exercise the actual parsing
+    and verification code rather than a stand-in for it.
+
+    Pass a list of replies to hand out in order, or a callable for responses
+    that depend on the prompt.
+    """
+
+    def __init__(self, replies: list[str] | Callable[[str, str], str]) -> None:
+        self._replies = replies
+        self._index = 0
+        self.prompts: list[tuple[str, str]] = []
+
+    def complete(self, system: str, user: str) -> ChatReply:
+        self.prompts.append((system, user))
+        if callable(self._replies):
+            text = self._replies(system, user)
+        else:
+            if self._index >= len(self._replies):
+                raise LlmError("FakeChatClient ran out of scripted replies")
+            text = self._replies[self._index]
+            self._index += 1
+        return ChatReply(
+            text=text,
+            model="fake",
+            prompt_tokens=len(system.split()) + len(user.split()),
+            completion_tokens=len(text.split()),
+            seconds=0.0,
+        )
+
+
+class HttpChatClient:
+    """OpenAI-compatible chat completions over the standard library."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        model: str = DEFAULT_MODEL,
+        api_key: str = "",
+        timeout: float = 30.0,
+        max_attempts: int = 3,
+        temperature: float = 0.0,
+        max_tokens: int = 1200,
+        sleep: Callable[[float], None] = time.sleep,
+        opener: Callable[..., object] = urllib.request.urlopen,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.timeout = timeout
+        self.max_attempts = max_attempts
+        # Zero by default: this feeds an eval harness, and a component whose
+        # output changes run to run cannot be benchmarked.
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self._sleep = sleep
+        self._opener = opener      # injected so tests can stub the transport
+
+    @classmethod
+    def from_env(cls, **overrides) -> HttpChatClient:
+        key = os.environ.get("LLM_API_KEY", "")
+        if not key:
+            raise LlmError(
+                "LLM_API_KEY is not set. Any OpenAI-compatible provider works — "
+                "set LLM_BASE_URL and LLM_MODEL to match it."
+            )
+        return cls(
+            base_url=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
+            model=os.environ.get("LLM_MODEL", DEFAULT_MODEL),
+            api_key=key,
+            **overrides,
+        )
+
+    def complete(self, system: str, user: str) -> ChatReply:
+        body = json.dumps(
+            {
+                "model": self.model,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            }
+        ).encode("utf-8")
+
+        started = time.perf_counter()
+        last_error: Exception | None = None
+
+        for attempt in range(1, self.max_attempts + 1):
+            request = urllib.request.Request(
+                f"{self.base_url}/chat/completions",
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+            )
+            try:
+                with self._opener(request, timeout=self.timeout) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                return self._parse(payload, time.perf_counter() - started, attempt)
+
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                # 429 means "too fast", 5xx means "my fault" — both worth
+                # retrying. Any other 4xx means the request itself is wrong, and
+                # sending it again only burns quota while hiding the bug.
+                if exc.code != 429 and exc.code < 500:
+                    raise LlmError(
+                        f"HTTP {exc.code} from provider: {exc.reason}"
+                    ) from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
+
+            if attempt < self.max_attempts:
+                # Exponential backoff with jitter. The jitter matters once more
+                # than one request is in flight: without it, everything that got
+                # rate-limited together retries together and gets limited again.
+                self._sleep(min(8.0, 2.0 ** (attempt - 1)) * (0.5 + random.random()))
+
+        raise LlmError(
+            f"giving up after {self.max_attempts} attempts: {last_error}"
+        ) from last_error
+
+    def _parse(self, payload: dict, seconds: float, attempts: int) -> ChatReply:
+        try:
+            text = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LlmError(f"unexpected response shape: {payload}") from exc
+
+        usage = payload.get("usage") or {}
+        return ChatReply(
+            text=text or "",
+            model=payload.get("model", self.model),
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
+            seconds=seconds,
+            attempts=attempts,
+        )
