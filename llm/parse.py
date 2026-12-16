@@ -1,0 +1,553 @@
+"""
+"Mrs Sharma can't teach Friday afternoons" -> a verified constraint, or a question.
+
+THE DIVISION OF LABOUR, which is the whole design. By the time a sentence
+reaches here, everything that could be *wrong* about it has somewhere
+deterministic to go:
+
+    the model      reads English and nothing else
+    core/resolve   decides WHO, or refuses                       (7a.2)
+    core/schema    decides WHEN, against the real grid            (7a.1)
+    core/intervals folds it with their earlier requests           (7a.2)
+    solver/mus     decides whether accepting it breaks the week   (6, 7a.3a)
+    the teacher    confirms it says what they meant
+
+So the model's job shrank to the one thing it is actually good at. It never
+emits an id, never emits an atom index, and — the guard that matters most —
+never emits a name that was not in the sentence.
+
+WHY THE ROSTER IS NOT IN THE PROMPT. The obvious design hands the model the
+staff list so it can match "Mrs Sharma" to a row. That quietly destroys the
+ambiguity guard built in 7a.2: given a roster with two Sharmas, a helpful model
+picks one, returns "Rajesh Sharma", and `resolve_person` then resolves it
+confidently and correctly — to a person nobody chose. The disambiguation has
+happened, invisibly, in the component least able to justify it.
+
+So the prompt contains the shape of the WEEK but not the list of PEOPLE, and
+every name the model returns is checked against the sentence it came from. If
+the user wrote "Sharma", the pipeline sees "Sharma", and a roster with two of
+them produces a question. That check is `_appears_verbatim`, and it is the
+reason this module can be trusted with a name at all.
+
+FOUR OUTCOMES, not two — the same discipline as Phase 6's four statuses and
+7a.2's three:
+
+    ok                  resolved, valid, and the week survives it
+    needs_confirmation  something a human must settle: which Sharma, which
+                        periods, or a third hard block in one week
+    infeasible          it parses perfectly and makes the timetable impossible
+                        — reported WITH the minimal conflict that explains why
+    rejected            the model invented a name, a day, or a time
+
+`infeasible` is the one worth building a product around: the teacher finds out
+they have broken the timetable while still looking at the form, rather than
+three weeks later when the principal clicks generate. It costs one oracle call,
+and the oracle already exists.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from core.constraints import RelaxableConstraint
+from core.intervals import coalesce_constraints, describe_atoms
+from core.resolve import Resolution, normalise, resolve_person, tokens
+from core.schema import InstitutionInstance
+from llm.client import ChatClient, ChatReply, LlmError
+from solver.mus import FeasibilityOracle, quickxplain
+
+SYSTEM_PROMPT = """\
+You convert one person's availability message into structured data for a \
+timetabling system. You are reading English; you are not deciding anything else.
+
+Rules you must follow exactly:
+- Copy the person's name EXACTLY as it appears in the message. Do not correct \
+spelling, do not expand initials, do not substitute a name you think was meant. \
+A name you did not read in the message is a serious error.
+- Use only day names from the week given below.
+- Use only period numbers that exist on the days you name.
+- Set "whole_day" to true when the message means the entire day, and leave \
+"periods" empty in that case.
+- "strength" is "hard" when the person says they cannot (an appointment, a \
+clash, a duty elsewhere) and "soft" when it is a preference ("I'd rather not", \
+"if possible").
+- Reply with JSON only. No prose, no markdown fences.
+
+Reply shape:
+{
+  "constraints": [
+    {
+      "person": "<name exactly as written in the message>",
+      "days": ["Friday"],
+      "periods": [6, 7, 8],
+      "whole_day": false,
+      "strength": "hard",
+      "quote": "<the words you based this on>"
+    }
+  ]
+}
+
+One message may contain several constraints; return one object for each.
+"""
+
+
+# --------------------------------------------------------------------------
+# what the model emits, before anything is believed
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Draft:
+    """Unvalidated. Every field here is a claim, not a fact."""
+
+    person: str
+    days: tuple[str, ...] = ()
+    periods: tuple[int, ...] = ()
+    whole_day: bool = False
+    strength: str = "hard"
+    quote: str = ""
+
+
+@dataclass
+class Interpretation:
+    stated: str
+    status: str                                   # ok | needs_confirmation | infeasible | rejected
+    draft: Draft | None = None
+    resolution: Resolution | None = None
+    person_id: str | None = None
+    atoms: frozenset[int] = frozenset()
+    strength: str = "hard"
+    rendered: str = ""
+    questions: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+    constraint: RelaxableConstraint | None = None
+    conflict: str = ""
+
+    @property
+    def accepted(self) -> bool:
+        return self.status == "ok"
+
+    def render(self) -> str:
+        """What a submitter sees. Never claims more than the status supports."""
+        if self.status == "ok":
+            who = self.resolution.candidates[0].name if self.resolution else self.person_id
+            return f"Recorded for {who}: unavailable {self.rendered} ({self.strength})"
+        if self.status == "needs_confirmation":
+            return "Needs a moment: " + " ".join(self.questions)
+        if self.status == "infeasible":
+            return (
+                f"Understood as: unavailable {self.rendered} — but accepting it "
+                f"makes the timetable impossible.\n{self.conflict}"
+            )
+        return "Could not use this: " + " ".join(self.problems)
+
+
+@dataclass
+class ParseOutcome:
+    interpretations: tuple[Interpretation, ...] = ()
+    fell_back: bool = False
+    fallback_reason: str = ""
+    reply: ChatReply | None = None
+    raw: str = ""
+
+    @property
+    def accepted(self) -> tuple[Interpretation, ...]:
+        return tuple(i for i in self.interpretations if i.accepted)
+
+    def render(self) -> str:
+        if self.fell_back:
+            return (
+                "Could not read that automatically "
+                f"({self.fallback_reason}). Please use the availability form."
+            )
+        return "\n".join(i.render() for i in self.interpretations)
+
+
+# --------------------------------------------------------------------------
+# the prompt
+# --------------------------------------------------------------------------
+
+
+def build_prompt(text: str, instance: InstitutionInstance) -> tuple[str, str]:
+    """
+    The sentence, plus the shape of the week — and deliberately NOT the roster.
+
+    The week is needed because "afternoon" is only meaningful against a day
+    length and a lunch break; without it the model would have to guess period
+    numbers. The roster is withheld for the reason in the module docstring: a
+    model that can see the staff list will disambiguate a name on its own, and
+    that is precisely the decision it is not allowed to make.
+    """
+    lines = ["The week:"]
+    for index, day in enumerate(instance.days):
+        lines.append(f"  {day.name}: periods 1-{day.periods}")
+
+    if instance.breaks:
+        lines.append("")
+        lines.append("Breaks:")
+        for brk in instance.breaks:
+            label = f" ({brk.name})" if brk.name else ""
+            lines.append(
+                f"  after period {brk.after_period}: {brk.minutes} minutes{label}"
+            )
+
+    lines.append("")
+    lines.append("The message:")
+    lines.append(text.strip())
+
+    return SYSTEM_PROMPT, "\n".join(lines)
+
+
+def _extract_json(text: str) -> dict:
+    """
+    Pull the JSON object out of a reply, tolerantly.
+
+    Same approach as llm/explain.py and for the same reason: models fence their
+    JSON however firmly the prompt says not to, and being strict here turns a
+    cosmetic deviation into a failed submission.
+    """
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.split("```")[1] if "```" in stripped[3:] else stripped[3:]
+        if stripped.startswith("json"):
+            stripped = stripped[4:]
+
+    start = stripped.find("{")
+    if start == -1:
+        raise ValueError("no JSON object in reply")
+
+    depth = 0
+    for index in range(start, len(stripped)):
+        if stripped[index] == "{":
+            depth += 1
+        elif stripped[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return json.loads(stripped[start : index + 1])
+    raise ValueError("unbalanced JSON object in reply")
+
+
+def parse_reply(text: str) -> list[Draft]:
+    """Reply JSON -> Drafts. Shape only; nothing is validated here."""
+    payload = _extract_json(text)
+    drafts: list[Draft] = []
+
+    for raw in payload.get("constraints") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            periods = tuple(sorted({int(p) for p in raw.get("periods") or []}))
+        except (TypeError, ValueError):
+            periods = ()
+        strength = str(raw.get("strength", "hard")).strip().lower()
+        drafts.append(
+            Draft(
+                person=str(raw.get("person", "")).strip(),
+                days=tuple(str(d).strip() for d in raw.get("days") or []),
+                periods=periods,
+                whole_day=bool(raw.get("whole_day", False)),
+                strength=strength if strength in ("hard", "soft") else "hard",
+                quote=str(raw.get("quote", "")).strip(),
+            )
+        )
+    return drafts
+
+
+# --------------------------------------------------------------------------
+# believing it, one check at a time
+# --------------------------------------------------------------------------
+
+
+def _appears_verbatim(name: str, text: str) -> bool:
+    """
+    Whether the model's name actually came from the sentence.
+
+    THE GUARD THAT PROTECTS THE AMBIGUITY GUARD. Compared on normalised words so
+    "Mrs. Sharma" matches "mrs sharma" in the source, but a name the model
+    supplied from elsewhere — a roster row, a plausible completion, a corrected
+    spelling — has words the sentence does not contain, and is refused.
+
+    Without this, a model that silently expands "Sharma" to "Rajesh Sharma" has
+    chosen between two Sharmas on the user's behalf, and the resolver would then
+    confirm that choice with full confidence. The error would be invisible.
+    """
+    if not name.strip():
+        return False
+    haystack = set(tokens(text))
+    needles = tokens(name)
+    return bool(needles) and all(n in haystack for n in needles)
+
+
+def _atoms_for(
+    draft: Draft, instance: InstitutionInstance
+) -> tuple[frozenset[int], list[str]]:
+    """
+    Days and period numbers -> atoms, against the real grid. Returns problems too.
+
+    Period numbers are checked per day, not globally: period 7 exists on Monday
+    and not on a four-period Saturday, so "periods 7-8 on Saturday" is a
+    rejection rather than a silently empty constraint.
+    """
+    grid = instance.problem.grid
+    day_index = {day.name: i for i, day in enumerate(instance.days)}
+    problems: list[str] = []
+    atoms: set[int] = set()
+
+    if not draft.days:
+        problems.append("no day was given")
+        return frozenset(), problems
+
+    for day_name in draft.days:
+        index = day_index.get(day_name)
+        if index is None:
+            problems.append(
+                f"'{day_name}' is not one of {', '.join(sorted(day_index))}"
+            )
+            continue
+
+        starts = instance.period_starts[index]
+        if draft.whole_day or not draft.periods:
+            atoms.update(grid.day_atoms(index))
+            continue
+
+        for period in draft.periods:
+            if not 1 <= period <= len(starts):
+                problems.append(
+                    f"{day_name} has {len(starts)} periods, so period {period} "
+                    "does not exist"
+                )
+                continue
+            start = starts[period - 1]
+            # The whole period, not just its first atom: a period is several
+            # atoms once the grid is finer than the period.
+            width = starts[1] - starts[0] if len(starts) > 1 else grid.atoms_per_day
+            atoms.update(range(start, start + width))
+
+    atoms -= set(instance.closed_atoms)
+    if not atoms and not problems:
+        problems.append("that time contains no teaching periods")
+    return frozenset(atoms), problems
+
+
+def _describe(atoms: frozenset[int], instance: InstitutionInstance) -> str:
+    return describe_atoms(
+        atoms,
+        instance.problem.grid,
+        instance.period_starts,
+        [d.name for d in instance.days],
+        {i: d.periods for i, d in enumerate(instance.days)},
+    )
+
+
+def interpret(
+    draft: Draft,
+    stated: str,
+    instance: InstitutionInstance,
+    *,
+    constraint_id: str,
+    check_feasibility: bool = True,
+    max_hard_per_person: int = 2,
+    time_budget: float = 2.0,
+) -> Interpretation:
+    """
+    Turn one draft into an answer, refusing wherever refusing is honest.
+
+    The order is deliberate: cheapest and most certain checks first, and the
+    oracle — the only expensive one — last, so a sentence that was never going
+    to be accepted does not pay for a feasibility solve.
+    """
+    base = Interpretation(stated=stated, status="rejected", draft=draft)
+
+    # 1. Did the name come from the sentence at all?
+    if not _appears_verbatim(draft.person, stated):
+        return Interpretation(
+            **{
+                **base.__dict__,
+                "problems": (
+                    f"the name '{draft.person}' does not appear in the message, "
+                    "so it cannot be trusted",
+                ),
+            }
+        )
+
+    # 2. Who is it? Deterministic, and allowed to refuse.
+    resolution = resolve_person(draft.person, instance.people)
+    if resolution.status == "ambiguous":
+        return Interpretation(
+            **{
+                **base.__dict__,
+                "status": "needs_confirmation",
+                "resolution": resolution,
+                "questions": (resolution.render(),),
+            }
+        )
+    if not resolution.is_resolved:
+        return Interpretation(
+            **{
+                **base.__dict__,
+                "status": "needs_confirmation",
+                "resolution": resolution,
+                "questions": (resolution.render(),),
+            }
+        )
+    person_id = resolution.person_id
+    assert person_id is not None
+
+    # 3. When is it? Against the real grid, per day.
+    atoms, problems = _atoms_for(draft, instance)
+    if problems:
+        return Interpretation(
+            **{
+                **base.__dict__,
+                "resolution": resolution,
+                "person_id": person_id,
+                "problems": tuple(problems),
+            }
+        )
+
+    rendered = _describe(atoms, instance)
+    constraint = RelaxableConstraint(
+        id=constraint_id,
+        kind="unavailability",
+        description=f"{instance.people[person_id].name} cannot teach {rendered}",
+        course_id=person_id,
+        forbidden_atoms=atoms,
+    )
+
+    # 4. Is this one hard block too many? A policy, not a law — and asked
+    #    rather than enforced, because the teacher may want to withdraw an
+    #    earlier one instead.
+    if draft.strength == "hard":
+        existing_hard = [c for c in instance.constraints if c.course_id == person_id]
+        if len(existing_hard) >= max_hard_per_person:
+            return Interpretation(
+                **{
+                    **base.__dict__,
+                    "status": "needs_confirmation",
+                    "resolution": resolution,
+                    "person_id": person_id,
+                    "atoms": atoms,
+                    "strength": draft.strength,
+                    "rendered": rendered,
+                    "constraint": constraint,
+                    "questions": (
+                        f"{instance.people[person_id].name} already has "
+                        f"{len(existing_hard)} hard blocks this week "
+                        f"(the limit is {max_hard_per_person}). Make this one a "
+                        "preference, or withdraw an earlier block?",
+                    ),
+                }
+            )
+
+    # 5. Does accepting it break the week? The expensive check, run last.
+    if check_feasibility and draft.strength == "hard":
+        pool = list(instance.constraints) + [constraint]
+        oracle = FeasibilityOracle(instance, pool, time_budget=time_budget)
+        result = quickxplain(oracle, pool)
+        if result.status == "conflict":
+            return Interpretation(
+                **{
+                    **base.__dict__,
+                    "status": "infeasible",
+                    "resolution": resolution,
+                    "person_id": person_id,
+                    "atoms": atoms,
+                    "strength": draft.strength,
+                    "rendered": rendered,
+                    "constraint": constraint,
+                    "conflict": result.explain(),
+                }
+            )
+
+    return Interpretation(
+        **{
+            **base.__dict__,
+            "status": "ok",
+            "resolution": resolution,
+            "person_id": person_id,
+            "atoms": atoms,
+            "strength": draft.strength,
+            "rendered": rendered,
+            "constraint": constraint,
+        }
+    )
+
+
+def parse_constraints(
+    text: str,
+    instance: InstitutionInstance,
+    client: ChatClient,
+    *,
+    id_prefix: str = "parsed",
+    check_feasibility: bool = True,
+    max_hard_per_person: int = 2,
+    time_budget: float = 2.0,
+) -> ParseOutcome:
+    """
+    Read a message, return one answer per constraint found in it.
+
+    Falls back — to "use the form" rather than to a guess — when the model is
+    unreachable or its reply cannot be read. Same third guard as Phase 7b: the
+    feature degrades to more work for the user, never to a wrong constraint.
+    """
+    system, user = build_prompt(text, instance)
+
+    try:
+        reply = client.complete(system, user)
+    except LlmError as exc:
+        return ParseOutcome(
+            fell_back=True, fallback_reason=f"model unavailable: {exc}"
+        )
+
+    try:
+        drafts = parse_reply(reply.text)
+    except (ValueError, json.JSONDecodeError) as exc:
+        return ParseOutcome(
+            fell_back=True,
+            fallback_reason=f"unreadable reply: {exc}",
+            reply=reply,
+            raw=reply.text,
+        )
+
+    if not drafts:
+        return ParseOutcome(
+            fell_back=True,
+            fallback_reason="no availability statement found in the message",
+            reply=reply,
+            raw=reply.text,
+        )
+
+    interpretations = tuple(
+        interpret(
+            draft,
+            text,
+            instance,
+            constraint_id=f"{id_prefix}:{n}",
+            check_feasibility=check_feasibility,
+            max_hard_per_person=max_hard_per_person,
+            time_budget=time_budget,
+        )
+        for n, draft in enumerate(drafts)
+    )
+
+    return ParseOutcome(
+        interpretations=interpretations, reply=reply, raw=reply.text
+    )
+
+
+def merge_accepted(
+    instance: InstitutionInstance, outcome: ParseOutcome
+) -> tuple[RelaxableConstraint, ...]:
+    """
+    Fold newly accepted constraints into the ones already on file.
+
+    Uses 7a.2's coalescer so "I can't do Fridays", submitted after "I can't do
+    Friday afternoons", absorbs the earlier request rather than sitting beside
+    it. Without that a later conflict would name two requests where there is
+    one, and dropping either would appear to change nothing.
+    """
+    pool = list(instance.constraints) + [
+        i.constraint for i in outcome.accepted if i.constraint is not None
+    ]
+    return coalesce_constraints(pool).constraints
