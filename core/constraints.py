@@ -166,9 +166,42 @@ def problem_with(
     `allowed_atoms`. Events are rebuilt rather than mutated, because the
     feasibility oracle asks the same question about many different subsets and
     one shared mutable Problem would leak state between them.
+
+    WORKS FOR BOTH ADAPTERS, and getting that right took a correction. The
+    first version rebuilt every domain from "every atom in the week", which is
+    exactly right for ITC-2007 — there, any atom is a legal start — and
+    silently wrong for the native schema, where a legal start must be a period
+    boundary whose whole span avoids breaks and the tail of a short day.
+    Rebuilding from all atoms would re-admit starts in the middle of a period
+    and on closed break atoms, and the oracle would then report "feasible" for
+    timetables that are not. An instance may therefore supply
+    `baseline_atoms`: the domain each event has with NO relaxable constraint
+    applied. Absent that, every atom is assumed legal, which preserves the ITC
+    behaviour exactly.
+
+    The event-to-subject map is likewise read by duck typing, and the name
+    matters: a constraint is keyed by WHOSE request it is, which is not always
+    the same thing as what the event belongs to. ITC keys both by course, so
+    `course_of_event` serves. The native schema keys constraints by PERSON — so
+    that an explanation can name a teacher rather than a subject code — while
+    its events belong to activities, and joining those two gave a conflict
+    search that found nothing and called an impossible week satisfiable. So an
+    instance may supply `constraint_subject_of_event`, which is checked first.
+    An event in none of these maps (a pinned assembly, say) is governed by no
+    relaxable constraint and keeps its baseline untouched.
     """
     grid = instance.problem.grid
     all_atoms = frozenset(range(grid.total_atoms))
+
+    subject_of_event: dict[str, str] = (
+        getattr(instance, "constraint_subject_of_event", None)
+        or getattr(instance, "course_of_event", None)
+        or getattr(instance, "activity_of_event", None)
+        or {}
+    )
+    baselines: dict[str, frozenset[int]] | None = getattr(
+        instance, "baseline_atoms", None
+    )
 
     forbidden_by_course: dict[str, set[int]] = {}
     for constraint in constraints:
@@ -179,9 +212,12 @@ def problem_with(
 
     events = {}
     for event_id, event in instance.problem.events.items():
-        course_id = instance.course_of_event[event_id]
-        allowed = all_atoms - forbidden_by_course.get(course_id, set())
-        events[event_id] = replace(event, allowed_atoms=set(allowed))
+        baseline = all_atoms if baselines is None else baselines.get(event_id, all_atoms)
+        subject_id = subject_of_event.get(event_id)
+        forbidden = (
+            forbidden_by_course.get(subject_id, set()) if subject_id is not None else set()
+        )
+        events[event_id] = replace(event, allowed_atoms=set(baseline - forbidden))
 
     return Problem(
         grid=grid,

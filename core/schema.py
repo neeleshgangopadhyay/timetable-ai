@@ -175,6 +175,18 @@ class InstitutionInstance:
     activities: dict[str, Activity] = field(default_factory=dict)
     fixed_blocks: dict[str, FixedBlock] = field(default_factory=dict)
     activity_of_event: dict[str, str] = field(default_factory=dict)
+    # event -> the id a RelaxableConstraint is keyed by, which here is the
+    # TEACHER, not the activity. Constraints are per person so an explanation
+    # can name a human; events belong to activities. problem_with() needs the
+    # join, and without it a conflict search silently finds nothing.
+    constraint_subject_of_event: dict[str, str] = field(default_factory=dict)
+    # Each event's domain with NO relaxable constraint applied. Phase 6's
+    # problem_with() rebuilds domains from this rather than from "every atom in
+    # the week", because here a legal start must be a period boundary whose
+    # whole span clears the breaks and the tail of a short day. Without it the
+    # feasibility oracle would re-admit mid-period and break-atom starts and
+    # call impossible timetables possible.
+    baseline_atoms: dict[str, frozenset[int]] = field(default_factory=dict)
     closed_atoms: frozenset[int] = frozenset()
     period_starts: dict[int, list[int]] = field(default_factory=dict)
     constraints: list[RelaxableConstraint] = field(default_factory=list)
@@ -461,6 +473,8 @@ def parse_institution(data: dict) -> InstitutionInstance:
     # --- activities: one Event per session ---
     activities: dict[str, Activity] = {}
     activity_of_event: dict[str, str] = {}
+    constraint_subject_of_event: dict[str, str] = {}
+    baseline_atoms: dict[str, frozenset[int]] = {}
 
     for raw in data.get("activities", []):
         activity_id = str(_require(raw, "id", "an activity"))
@@ -547,6 +561,8 @@ def parse_institution(data: dict) -> InstitutionInstance:
             )
             activity.session_event_ids.append(event_id)
             activity_of_event[event_id] = activity_id
+            constraint_subject_of_event[event_id] = teacher_id
+            baseline_atoms[event_id] = frozenset(allowed)
 
     # --- fixed blocks: pinned, and a named room is just another attendee ---
     fixed_blocks: dict[str, FixedBlock] = {}
@@ -623,6 +639,7 @@ def parse_institution(data: dict) -> InstitutionInstance:
             min_capacity=0,
             expected_attendance=0,
         )
+        baseline_atoms[event_id] = frozenset({start_atom})
         fixed_blocks[block_id] = FixedBlock(
             id=block_id,
             name=str(raw.get("name", block_id)),
@@ -714,6 +731,8 @@ def parse_institution(data: dict) -> InstitutionInstance:
         activities=activities,
         fixed_blocks=fixed_blocks,
         activity_of_event=activity_of_event,
+        constraint_subject_of_event=constraint_subject_of_event,
+        baseline_atoms=baseline_atoms,
         closed_atoms=layout.closed_atoms,
         period_starts=layout.period_starts,
         constraints=constraints,
