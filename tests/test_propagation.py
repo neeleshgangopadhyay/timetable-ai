@@ -18,8 +18,16 @@ from solver.propagation import DomainStore, initial_domains, overlapping_starts
 # Alpha is free all day, Beta cannot take the last period, Gamma can only take
 # the first. The single solution is Gamma=0, Beta=1, Alpha=2. DSATUR orders by
 # saturation degree, which ignores how many values a variable has left, so it
-# takes Alpha=0 first and strands Gamma. MRV orders by exactly that, so it
-# takes Gamma first and the rest follows with no search.
+# strands one of them. MRV orders by exactly that, so it takes Gamma first and
+# the rest follows with no search.
+#
+# Phase 7a added unit propagation to DSATUR (singleton domains are coloured
+# before any heuristic choice), which moved the casualty from Gamma to Beta:
+# Gamma=0 is now forced correctly, Alpha still grabs period 1 ahead of Beta,
+# and Beta is stranded instead. The trap is unchanged — saturation ordering
+# still diverges from MRV for every domain larger than one — so this is a
+# sharper illustration of the Phase 3 point, not a weaker one. Unit propagation
+# is a floor, not a substitute for MRV.
 GREEDY_TRAP = """Name: GreedyTrap
 Courses: 3
 Rooms: 1
@@ -186,9 +194,22 @@ def test_initial_domains_apply_pins_and_day_tails():
 
 
 def test_greedy_trap_defeats_dsatur():
+    """
+    Asserts the PROPERTY — one event stranded — rather than which one.
+
+    The original version asserted `== ["Gamma#0"]`, which pinned an ordering
+    artifact instead of the finding. When Phase 7a gave DSATUR unit
+    propagation the casualty moved to Beta and this test failed, despite the
+    behaviour under test being completely unchanged: greedy still cannot place
+    all three, and backtracking still can. A test that breaks when the thing it
+    describes has not changed is testing the wrong thing.
+    """
     problem = parse_itc_text(GREEDY_TRAP).problem
     result = solve_dsatur(problem)
-    assert result.unplaced == ["Gamma#0"]
+    assert len(result.unplaced) == 1, result.unplaced
+    assert len(result.assignment) == 2
+    # whichever one it is, it is not the forced singleton — that must be placed
+    assert "Gamma#0" not in result.unplaced
 
 
 def test_greedy_trap_is_solved_by_backtracking():

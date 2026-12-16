@@ -79,6 +79,7 @@ class Resource:
     name: str
     kind: str = "person"     # "person" | "room"
     capacity: int = 0        # rooms only; 0 for people
+    room_kind: str = ""      # rooms only: "classroom" | "lab" | "hall" | ...
 
     @property
     def is_room(self) -> bool:
@@ -99,6 +100,11 @@ class Event:
     the second is how many people turn up, used to prefer rooms that fit when
     overflow is merely penalised rather than forbidden. ITC-2007 treats capacity
     as soft, so it sets min_capacity=0 and expected_attendance=<students>.
+
+    room_kind is the third, independent room requirement: a chemistry practical
+    needs a lab whatever its size, and no capacity figure can express that. It
+    defaults to None (any room) so instances that do not distinguish room types
+    — ITC-2007 among them — are unaffected.
     """
 
     id: str
@@ -110,6 +116,7 @@ class Event:
     needs_room: bool = True
     min_capacity: int = 0                   # smallest room that will DO (hard)
     expected_attendance: int = 0            # how many actually show up (soft)
+    room_kind: str | None = None            # required kind; None = any room
 
     def occupied_atoms(self, start_atom: int, grid: TimeGrid) -> list[int]:
         """

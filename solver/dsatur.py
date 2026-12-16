@@ -28,7 +28,7 @@ import heapq
 import time
 from dataclasses import dataclass, field
 
-from core.model import Assignment, Placement, Problem
+from core.model import Assignment, Event, Placement, Problem, Resource
 from solver.conflict_graph import ConflictGraph, build_conflict_graph
 from solver.matching import max_bipartite_matching
 
@@ -111,6 +111,12 @@ def solve_dsatur(problem: Problem, graph: ConflictGraph | None = None) -> SolveR
 
     placed: Assignment = {}
     unplaced: list[str] = []
+    # Once an event fails there is no point retrying it: `busy` and `room_load`
+    # only ever grow, so an atom that was illegal stays illegal. Without this,
+    # a failed event is re-pushed every time a neighbour raises its saturation,
+    # retried pointlessly, and appended to `unplaced` more than once — which
+    # inflates both the list and events_unplaced.
+    failed: set[str] = set()
 
     def atoms_for(event_id: str, start: int) -> list[int] | None:
         try:
@@ -168,8 +174,36 @@ def solve_dsatur(problem: Problem, graph: ConflictGraph | None = None) -> SolveR
             (-len(saturation[event_id]), -graph.degree(event_id), event_id),
         )
 
+    # --- unit propagation, before any heuristic choice ---
+    #
+    # An event with exactly one legal atom has no decision to make: it goes
+    # there or nowhere. But DSATUR's priority is (saturation, degree), and an
+    # event pinned to one atom starts at saturation ZERO, so it sorts LAST —
+    # which is how an assembly pinned to Monday period 1 lost that slot to an
+    # ordinary lesson and then could not be placed at all.
+    #
+    # Colouring singletons first is not a heuristic tweak, it is forced. It is
+    # also exactly the unit propagation that MRV gets for free in Phase 3 and
+    # that saturation ordering does not: this is the same divergence between
+    # saturation degree and remaining domain size that made greedy colouring
+    # look like it needed backtracking.
+    #
+    # A no-op for ITC-2007, which pins nothing.
+    for event_id in sorted(domains):
+        if len(domains[event_id]) != 1:
+            continue
+        start = next(iter(domains[event_id]))
+        if is_legal(event_id, start):
+            commit(event_id, start)
+            stats.events_placed += 1
+        else:
+            unplaced.append(event_id)
+            failed.add(event_id)
+            stats.events_unplaced += 1
+
     for event_id in problem.events:
-        push(event_id)
+        if event_id not in placed and event_id not in failed:
+            push(event_id)
 
     seen_saturation: dict[str, int] = {}
 
@@ -177,7 +211,7 @@ def solve_dsatur(problem: Problem, graph: ConflictGraph | None = None) -> SolveR
         neg_sat, _, event_id = heapq.heappop(heap)
         stats.heap_pops += 1
 
-        if event_id in placed:
+        if event_id in placed or event_id in failed:
             stats.stale_heap_pops += 1
             continue
         if -neg_sat != len(saturation[event_id]):
@@ -207,6 +241,7 @@ def solve_dsatur(problem: Problem, graph: ConflictGraph | None = None) -> SolveR
 
         if chosen is None:
             unplaced.append(event_id)
+            failed.add(event_id)
             stats.events_unplaced += 1
             continue
 
@@ -224,6 +259,23 @@ def solve_dsatur(problem: Problem, graph: ConflictGraph | None = None) -> SolveR
         stats=stats,
         graph=graph,
     )
+
+
+def _room_fits(room: Resource, event: Event) -> bool:
+    """
+    Whether a room is eligible for an event at all, before preference ordering.
+
+    Two independent hard requirements, deliberately kept separate: the room
+    must be big enough, and it must be of the required KIND. A lab is not a
+    large classroom, and no capacity figure expresses that. event.room_kind is
+    None for instances that do not distinguish types, which keeps this a no-op
+    for ITC-2007.
+    """
+    if room.capacity < event.min_capacity:
+        return False
+    if event.room_kind is not None and room.room_kind != event.room_kind:
+        return False
+    return True
 
 
 def _assign_rooms(
@@ -281,7 +333,7 @@ def _assign_rooms(
         # then longest duration, then id for determinism.
         def constraint_key(eid: str) -> tuple[int, int, int, str]:
             event = problem.events[eid]
-            eligible = sum(1 for r in rooms if r.capacity >= event.min_capacity)
+            eligible = sum(1 for r in rooms if _room_fits(r, event))
             return (eligible, -event.expected_attendance, -event.duration_atoms, eid)
 
         event_ids.sort(key=constraint_key)
@@ -294,7 +346,7 @@ def _assign_rooms(
             usable = [
                 room
                 for room in rooms
-                if room.capacity >= event.min_capacity
+                if _room_fits(room, event)
                 and not any(room.id in reserved.get(a, ()) for a in span)
             ]
 

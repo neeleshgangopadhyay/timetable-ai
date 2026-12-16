@@ -315,9 +315,16 @@ Stated plainly, because a results table without one is marketing.
   measured baseline beats tuning before measuring.
 - **Rationale groundedness is not yet measured.** The model's *citations* are verified and its
   *proposals* are re-solved, but the plausibility of its stated reasoning is currently unchecked.
-- **There is no user-input path yet.** The engine reads competition files; the native institution
-  schema and English-to-constraint parsing are the next phase. Until then this is an engine with
-  a benchmark, not a product.
+- - **Institutions can be described, but not in English yet.** The native schema is implemented —
+  ragged weeks, breaks, role sets, room kinds, fixed blocks — and a school written as JSON solves
+  through the same pipeline as a competition instance. What is missing is the layer above it:
+  parsing a teacher's own words into a constraint, and resolving a typed name to a person. Until
+  that exists an administrator still hand-writes JSON, so this is an engine with a schema rather
+  than a product.
+- **Three scheduling preferences are accepted and ignored.** `min_periods_per_day`,
+  `max_periods_per_day` and `max_consecutive_free` are parsed and validated but no soft-cost
+  component reads them, so a timetable can satisfy the schema while violating all three. They
+  need two new incremental terms in the cost function. Parsing a preference is not honouring it.
 - **The benchmark harnesses have no unit tests of their own**, and the HTTP client is tested
   against a stubbed transport rather than a live provider — a deliberate trade so that the whole
   suite runs offline in CI with no secrets.
