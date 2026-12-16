@@ -171,7 +171,8 @@ git clone https://github.com/neeleshgangopadhyay/timetable-ai
 cd timetable-ai
 python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate.bat
 pip install -r requirements.txt                   # pytest and its dependencies — that's all
-python -m pytest -q                               # 107 tests, offline, no key required
+python -m pytest -q                               # 136 tests, offline, no key required
+ERROR: file or directory not found: #
 ```
 
 ```bash
@@ -334,20 +335,21 @@ Stated plainly, because a results table without one is marketing.
 ## Project layout
 
 ```
-core/      model, validator, ITC-2007 parser, official soft costs, relaxable constraints
+core/      model, validator, two input adapters (ITC-2007 and the native
+           institution schema), official soft costs, relaxable constraints
 solver/    conflict graph, matching, DSATUR, propagation, backtracking, annealing, MUS
 llm/       provider-agnostic chat client, prompt construction, parsing, fix verification
 bench/     instance generator and the comparison harnesses
-tests/     107 tests, all offline
+tests/     136 tests, all offline
 ```
 
 | Package | Lines | Files |
 |---|---|---|
-| `core` | 928 | 6 |
-| `solver` | 2,027 | 9 |
+| `core` | 1,650 | 7 |
+| `solver` | 2,079 | 9 |
 | `llm` | 734 | 3 |
 | `bench` | 1,241 | 8 |
-| `tests` | 1,875 | 8 |
+| `tests` | 2,326 | 9 |
 
 Every test runs with no API key, no network access, and none of the ITC-2007 data files — which
 is why CI needs no secrets and no fetch step.
