@@ -1,4 +1,5 @@
 __pycache__/
+web/dist/
 *.pyc
 venv/
 .venv/
