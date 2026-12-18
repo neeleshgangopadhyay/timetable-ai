@@ -20,6 +20,7 @@ jwt = pytest.importorskip("jwt", reason="PyJWT is only needed for the API layer"
 
 from api.auth import (  # noqa: E402
     MIN_SECRET_BYTES,
+    PBKDF2_ITERATIONS,
     AuthError,
     Principal,
     UserStore,
@@ -277,3 +278,54 @@ def test_principal_is_immutable():
     principal = Principal("p1", "R. Sharma", frozenset({"teacher"}))
     with pytest.raises(Exception):
         principal.roles = frozenset({"admin"})       # type: ignore[misc]
+
+
+def test_the_production_default_is_still_the_owasp_figure():
+    """
+    **THE GUARD ON A TEST-ONLY SHORTCUT.** The iteration count became a parameter
+    so the suite could stop paying 100 ms a hash. The danger of every such
+    shortcut is that the cheap value quietly becomes the default, and nothing
+    fails when it does -- logins keep working, just far easier to crack offline.
+
+    So: the module default, and a store built with no argument, must both be the
+    real figure. api/main.py never passes the parameter at all.
+    """
+    assert PBKDF2_ITERATIONS == 600_000
+    assert UserStore().iterations == 600_000
+
+    stored = hash_password("pw")
+    assert stored.split("$")[1] == "600000"
+
+
+def test_a_password_hashed_at_one_cost_verifies_under_another():
+    """
+    What makes varying the cost safe, and why the parameters live in the stored
+    string: raising the count later must not invalidate every existing password.
+    """
+    cheap = hash_password("pw", iterations=1_000)
+    assert verify_password("pw", cheap)
+    assert not verify_password("wrong", cheap)
+    assert cheap.split("$")[1] == "1000"
+
+
+def test_a_missing_user_burns_the_same_cost_as_a_wrong_password():
+    """
+    The dummy hash must track the store's own setting. A cheap store checked
+    against an expensive dummy makes a miss SLOWER than a hit, which inverts the
+    leak rather than closing it.
+    """
+    import time
+
+    store = UserStore(iterations=50_000)
+    store.add("p1", "R. Sharma", {"teacher"}, "pw-for-the-demo")
+
+    def elapsed(person_id: str) -> float:
+        start = time.perf_counter()
+        try:
+            store.authenticate(person_id, "not-the-password")
+        except AuthError:
+            pass
+        return time.perf_counter() - start
+
+    hit, miss = elapsed("p1"), elapsed("p99")
+    assert 0.25 < miss / hit < 4.0, f"hit {hit:.3f}s vs miss {miss:.3f}s"

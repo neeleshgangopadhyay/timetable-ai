@@ -36,17 +36,45 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-api.txt
 
-      - name: Assert the API dependencies are importable
-        # NOT redundant with the install step, and this is the whole point.
-        # tests/test_auth.py opens with pytest.importorskip("jwt"), so if pyjwt
-        # is ever missing, pytest SKIPS the entire module and still exits 0 --
-        # measured: 251 passed, 1 skipped, exit code 0. Worse, it reports "1
-        # skipped" rather than 23, because a module skips as one unit, so in a
-        # CI log it reads like a trivial skip when it is in fact the complete
-        # role-permission suite never running. A green badge over an unrun
-        # authorisation test is the most dangerous output this project can
-        # produce, so the absence is made loud here instead.
-        run: python -c "import jwt; print('pyjwt', jwt.__version__)"
+      - name: Install the web layer
+        # 3.11+ only: fastapi, starlette and uvicorn all require it, while the
+        # solver, the LLM layer, the harnesses and api/jobs.py import nothing
+        # outside the standard library. The 3.10 job therefore still proves the
+        # engine's floor, which is the whole reason these are two files.
+        if: matrix.python-version != '3.10'
+        run: python -m pip install -r requirements-web.txt
+
+      - name: Assert the dependencies are importable
+        # NOT redundant with the install steps, and this is the whole point.
+        # tests/test_auth.py and tests/test_api.py open with
+        # pytest.importorskip, so a missing dependency makes pytest SKIP the
+        # entire module and still exit 0 -- measured once at 251 passed, 1
+        # skipped, exit code 0. Worse, it reports "1 skipped" rather than the
+        # real count, because a module skips as one unit: in a CI log that reads
+        # like a trivial skip when it is in fact the whole authorisation suite
+        # never running. A green badge over unrun authorisation tests is the most
+        # dangerous output this project can produce, so absence is made loud here
+        # instead -- and the expectation is version-aware, so the 3.10 job
+        # asserts fastapi is ABSENT rather than letting a silent skip pass.
+        run: |
+          python - <<'EOF'
+          import sys
+          major, minor = sys.version_info[:2]
+          import jwt
+          print("pyjwt", jwt.__version__)
+          web_expected = (major, minor) >= (3, 11)
+          try:
+              import fastapi
+              have_web = True
+          except ModuleNotFoundError:
+              have_web = False
+          if have_web != web_expected:
+              sys.exit(
+                  f"fastapi present={have_web} on Python {major}.{minor}, "
+                  f"expected {web_expected}: the API tests would skip silently"
+              )
+          print("fastapi", fastapi.__version__ if have_web else "absent (3.10 engine job)")
+          EOF
 
       - name: Run tests
         run: python -m pytest -q

@@ -1,0 +1,15 @@
+# The HTTP layer. SEPARATE FROM requirements-api.txt FOR ONE REASON: fastapi,
+# starlette and uvicorn all require Python >=3.11, while the solver, the LLM
+# layer, the benchmark harnesses and api/jobs.py run on 3.10 with no third-party
+# imports at all.
+#
+# Collapsing these into one file would quietly raise the project's floor to 3.11
+# and make "the engine has zero runtime dependencies and runs on 3.10" an
+# unchecked claim. CI installs this file on 3.11+ only and keeps a 3.10 job for
+# everything else, so the claim stays tested rather than asserted.
+#
+# httpx is a test dependency: starlette's TestClient drives the app in-process,
+# so the API tests need no running server and no port.
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+httpx==0.29.0

@@ -106,6 +106,16 @@ class Person:
     id: str
     name: str
     roles: frozenset[str]
+    # The cohort this person ATTENDS with, which is what makes "show me my
+    # timetable" answerable for a student. A teacher needs none: staff appear in
+    # an event's resource_ids directly, so their own events are already findable.
+    # A student does not -- the GROUP is the resource, not the child -- so
+    # without this a student role could be authorised and still see nothing.
+    #
+    # Optional rather than required for students, because a student whose class
+    # has not been set yet is a half-finished roster, not a corrupt one. The API
+    # says so in words instead of the parser refusing the whole institution.
+    group_id: str | None = None
 
     def has_role(self, role: str) -> bool:
         return role in self.roles
@@ -233,6 +243,33 @@ class InstitutionInstance:
     courses: dict[str, ItcCourse] = field(default_factory=dict)
     curricula: dict[str, list[str]] = field(default_factory=dict)
     course_of_event: dict[str, str] = field(default_factory=dict)
+
+    def events_for(self, person_id: str) -> list[str]:
+        """
+        The events this person should be shown, by id.
+
+        Two routes in, and both are needed:
+
+          - as a RESOURCE: anyone named on the event itself -- the teacher taking
+            it, a lab assistant on duty, the dean sitting in an assembly.
+          - as a MEMBER of the attending group: a student, for whom the cohort is
+            the resource and the child is not.
+
+        A person with both roles gets the union, which is exactly right for a
+        student lab assistant: their own lessons plus their duties. Returning a
+        union rather than branching on role is what keeps this correct for the
+        combinations the role SET was introduced to represent.
+        """
+        person = self.people.get(person_id)
+        group_id = person.group_id if person else None
+
+        visible = []
+        for event_id, event in self.problem.events.items():
+            if person_id in event.resource_ids:
+                visible.append(event_id)
+            elif group_id is not None and group_id in event.resource_ids:
+                visible.append(event_id)
+        return sorted(visible)
 
     def teaching_atoms(self) -> int:
         """Atoms that are actually available for teaching, for capacity sanity checks."""
@@ -463,8 +500,14 @@ def parse_institution(data: dict) -> InstitutionInstance:
         roles = frozenset(str(r) for r in raw.get("roles", ["teacher"]))
         if not roles:
             raise SchemaError(f"person '{person_id}' has no roles")
+        group_id = raw.get("group")
+        if group_id is not None:
+            group_id = str(group_id)
         people[person_id] = Person(
-            id=person_id, name=str(raw.get("name", person_id)), roles=roles
+            id=person_id,
+            name=str(raw.get("name", person_id)),
+            roles=roles,
+            group_id=group_id,
         )
         resources[person_id] = Resource(
             id=person_id, name=people[person_id].name, kind="person"
@@ -510,6 +553,15 @@ def parse_institution(data: dict) -> InstitutionInstance:
         resources[group_id] = Resource(
             id=group_id, name=groups[group_id].name, kind="person"
         )
+
+    # Checked here rather than inline, because groups are parsed after people and
+    # a forward reference cannot be validated before its target exists.
+    for person in people.values():
+        if person.group_id is not None and person.group_id not in groups:
+            raise SchemaError(
+                f"person '{person.id}' is in group '{person.group_id}', "
+                f"which is not one of {sorted(groups)}"
+            )
 
     room_kinds = {room.kind for room in rooms.values()}
 

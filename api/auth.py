@@ -39,6 +39,14 @@ import jwt
 ALGORITHM = "HS256"
 TOKEN_TTL_SECONDS = 8 * 60 * 60        # a working day
 PBKDF2_ITERATIONS = 600_000            # OWASP guidance for PBKDF2-HMAC-SHA256
+# A deliberate cost: 600,000 iterations is ~100 ms per hash, which is the whole
+# point against an offline attacker -- and also means a test that seeds six
+# accounts pays 0.7 s before touching a route. Measured: the API tests spent
+# essentially all of their runtime here and none of it in annealing. So the
+# count is a PARAMETER whose default is the safe value, lowered only by tests.
+# The stored hash is self-describing, so a password hashed at 600,000 still
+# verifies when the store default differs -- the property that makes varying it
+# safe, and the reason the parameters were stored alongside the digest.
 MIN_SECRET_BYTES = 32                  # PyJWT warns below this for SHA256
 
 
@@ -82,7 +90,12 @@ def load_secret() -> str:
 # --------------------------------------------------------------------------
 
 
-def hash_password(password: str, *, salt: bytes | None = None) -> str:
+def hash_password(
+    password: str,
+    *,
+    salt: bytes | None = None,
+    iterations: int = PBKDF2_ITERATIONS,
+) -> str:
     """
     Hash a password into a self-describing string: algorithm, cost, salt, hash.
 
@@ -96,9 +109,9 @@ def hash_password(password: str, *, salt: bytes | None = None) -> str:
         raise AuthError("password must not be empty", status_code=400)
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS
+        "sha256", password.encode("utf-8"), salt, iterations
     )
-    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -233,13 +246,16 @@ class UserStore:
     """
 
     accounts: dict[str, Account] = field(default_factory=dict)
+    # Lowered ONLY by tests. api/main.py never passes it, so a deployment always
+    # gets the OWASP figure.
+    iterations: int = PBKDF2_ITERATIONS
 
     def add(self, person_id: str, name: str, roles, password: str) -> Account:
         account = Account(
             person_id=person_id,
             name=name,
             roles=frozenset(roles),
-            password_hash=hash_password(password),
+            password_hash=hash_password(password, iterations=self.iterations),
         )
         self.accounts[person_id] = account
         return account
@@ -254,13 +270,29 @@ class UserStore:
         """
         account = self.accounts.get(person_id)
         if account is None:
-            verify_password(password, _DUMMY_HASH)
+            # The dummy burns the SAME cost this store uses, not a fixed one. A
+            # store at 1,000 iterations checked against a 600,000-iteration dummy
+            # would make a miss slower than a hit and invert the very leak this
+            # is here to close.
+            verify_password(password, self._dummy())
             raise AuthError("that id and password do not match")
         if not verify_password(password, account.password_hash):
             raise AuthError("that id and password do not match")
         return account
 
+    def _dummy(self) -> str:
+        return _dummy_hash(self.iterations)
 
-# One real hash to burn the same time on a missing user as on a wrong password.
-# Computed at import so the cost is paid once rather than per failed login.
-_DUMMY_HASH = hash_password("not-a-real-password")
+
+# One real hash per cost setting, so a missing user burns the same time as a wrong
+# password. Cached rather than recomputed, because paying it per failed login
+# would turn the defence into a denial-of-service lever.
+_DUMMY_HASHES: dict[int, str] = {}
+
+
+def _dummy_hash(iterations: int) -> str:
+    if iterations not in _DUMMY_HASHES:
+        _DUMMY_HASHES[iterations] = hash_password(
+            "not-a-real-password", iterations=iterations
+        )
+    return _DUMMY_HASHES[iterations]
