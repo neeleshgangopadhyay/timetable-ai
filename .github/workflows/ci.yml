@@ -32,7 +32,21 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-api.txt
+
+      - name: Assert the API dependencies are importable
+        # NOT redundant with the install step, and this is the whole point.
+        # tests/test_auth.py opens with pytest.importorskip("jwt"), so if pyjwt
+        # is ever missing, pytest SKIPS the entire module and still exits 0 --
+        # measured: 251 passed, 1 skipped, exit code 0. Worse, it reports "1
+        # skipped" rather than 23, because a module skips as one unit, so in a
+        # CI log it reads like a trivial skip when it is in fact the complete
+        # role-permission suite never running. A green badge over an unrun
+        # authorisation test is the most dangerous output this project can
+        # produce, so the absence is made loud here instead.
+        run: python -c "import jwt; print('pyjwt', jwt.__version__)"
 
       - name: Run tests
         run: python -m pytest -q

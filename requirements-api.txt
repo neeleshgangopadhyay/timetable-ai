@@ -1,0 +1,14 @@
+# Dependencies for the HTTP layer only (api/).
+#
+# WHY THIS FILE IS SEPARATE from requirements.txt. The solver is the part worth
+# claiming about: core/, solver/, llm/ and bench/ import nothing outside the
+# standard library, and so does api/jobs.py, which means the whole three-stage
+# pipeline runs with no web stack at all. Keeping the web dependencies in their
+# own file is what makes "zero runtime dependencies" checkable rather than a
+# slogan -- CI installs requirements.txt alone for the engine job.
+#
+# It also keeps the Python floor honest. The engine runs on 3.10. pyjwt needs
+# only >=3.9, so it can be installed everywhere today; fastapi, starlette and
+# uvicorn all require >=3.11, so when api/main.py lands THIS is the file that
+# gets a version condition in CI, and the engine keeps its 3.10 job.
+pyjwt==2.15.1
