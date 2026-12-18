@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from core.itc import ItcInstance
 from core.itc_cost import (
+    period_neighbours,
     W_CURRICULUM_COMPACTNESS,
     W_MIN_WORKING_DAYS,
     W_ROOM_CAPACITY,
@@ -90,6 +91,12 @@ class SoftState:
         self.compactness = 0
         self.stability = 0
 
+        # Period adjacency, precomputed once. _is_isolated runs inside the
+        # annealing hot loop -- tens of millions of calls -- so this is a dict
+        # lookup there, not a recomputation. Deriving it per call would repeat
+        # the Step 4.2 bug exactly: a set-building function inside a hot loop.
+        self.neighbours = period_neighbours(instance)
+
         self._build()
 
     # --- construction ------------------------------------------------------
@@ -97,7 +104,17 @@ class SoftState:
     def _build(self) -> None:
         instance = self.instance
         for event_id, placement in self.placement.items():
-            course_id = instance.course_of_event[event_id]
+            course_id = instance.course_of_event.get(event_id)
+            if course_id is None:
+                # An event belonging to no cost unit: a native institution's
+                # fixed block (assembly, games, a staff meeting). Not a subject
+                # being taught, so it has no spread requirement, no room-stability
+                # preference, and it occupies a named room by definition rather
+                # than competing for seats. It still occupies resources -- that is
+                # a HARD constraint and lives in the validator -- but it carries
+                # no soft cost. NO-OP FOR ITC, where every event is a lecture and
+                # course_of_event is total.
+                continue
             day, _ = self.grid.day_period(placement.start_atom)
 
             self.day_count[course_id][day] = (
@@ -133,7 +150,16 @@ class SoftState:
     def _lecture_capacity(self, event_id: str, room_id: str | None) -> int:
         if room_id is None:
             return 0
-        course = self.instance.courses[self.instance.course_of_event[event_id]]
+        course_id = self.instance.course_of_event.get(event_id)
+        if course_id is None:
+            # See _build: an event with no cost unit carries no soft cost. This
+            # is the THIRD site that had to be guarded, after _build and
+            # relocate, and the one a systematic grep found rather than a
+            # crash -- the lesson being that a lookup pattern has to be swept
+            # for across the whole module, not patched where it happens to blow
+            # up first.
+            return 0
+        course = self.instance.courses[course_id]
         room = self.instance.problem.resources[room_id]
         return max(0, course.num_students - room.capacity) * W_ROOM_CAPACITY
 
@@ -159,11 +185,13 @@ class SoftState:
         not adjacent in any sense a student would recognise.
         """
         counts = self.atom_count[curriculum_id]
-        _, period = self.grid.day_period(atom)
-        before = period > 0 and counts.get(atom - 1, 0) > 0
-        after = (
-            period < self.grid.atoms_per_day - 1 and counts.get(atom + 1, 0) > 0
-        )
+        # Adjacency in PERIOD space, not atom space. In a school one period is
+        # several atoms wide, so atom +/- 1 lands mid-period where no lecture can
+        # ever start -- which made every lecture read as isolated and the whole
+        # component unreachable by annealing. See period_neighbours().
+        before_atom, after_atom = self.neighbours.get(atom, (None, None))
+        before = before_atom is not None and counts.get(before_atom, 0) > 0
+        after = after_atom is not None and counts.get(after_atom, 0) > 0
         return not before and not after
 
     def _curriculum_compactness(self, curriculum_id: str) -> int:
@@ -190,7 +218,23 @@ class SoftState:
             return 0
 
         instance = self.instance
-        course_id = instance.course_of_event[event_id]
+        course_id = instance.course_of_event.get(event_id)
+        if course_id is None:
+            # See _build. Such an event carries no soft cost, so the placement
+            # still moves but no counter changes and the delta is zero. Writing
+            # the placement is what keeps relocate its own inverse even here: an
+            # early return that skipped it would leave self.placement disagreeing
+            # with the assignment the solver thinks it has.
+            #
+            # In practice this is unreachable, because every event without a cost
+            # unit is a fixed block and a fixed block is pinned to one atom, so no
+            # move can be generated for it -- asserted by
+            # test_annealing_never_generates_a_move_for_a_pinned_fixed_block.
+            # Correct here anyway: "unreachable" is a claim with a shelf life.
+            self.placement[event_id] = Placement(
+                start_atom=new_atom, room_id=new_room
+            )
+            return 0
         old_day, _ = self.grid.day_period(old.start_atom)
         new_day, _ = self.grid.day_period(new_atom)
 
@@ -255,18 +299,26 @@ class SoftState:
         """
         Atoms whose isolation can change when occupancy flips at old or new.
 
-        Isolation of atom x depends on x-1, x and x+1. Only old_atom and
-        new_atom change occupancy, so only their own neighbourhoods can change
-        verdict — six atoms, clipped to the day and the week.
+        Isolation of an atom depends on itself and its two PERIOD neighbours.
+        Only old_atom and new_atom change occupancy, so only their own
+        neighbourhoods can change verdict — six atoms, clipped to the day.
+
+        The neighbours come from period_neighbours() rather than being computed
+        as centre +/- 1. Getting this wrong does not merely miscount: it makes the
+        incremental delta examine atoms that cannot change while missing the ones
+        that can, so the maintained total silently drifts from the real cost and
+        the search optimises a number that is not the objective. Caught by
+        test_the_incremental_cost_still_equals_a_full_recompute_on_a_school,
+        which is precisely the drift Phase 4 built that assertion to detect.
         """
         atoms: set[int] = set()
         for centre in (old_atom, new_atom):
-            day, period = self.grid.day_period(centre)
             atoms.add(centre)
-            if period > 0:
-                atoms.add(centre - 1)
-            if period < self.grid.atoms_per_day - 1:
-                atoms.add(centre + 1)
+            before, after = self.neighbours.get(centre, (None, None))
+            if before is not None:
+                atoms.add(before)
+            if after is not None:
+                atoms.add(after)
         return sorted(atoms)
 
     # --- views -------------------------------------------------------------

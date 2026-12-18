@@ -7,8 +7,11 @@ Two claims this file defends.
 ran and, if not, why. A pipeline that silently skips its best stage and hands
 back a worse timetable looks exactly like one that ran properly and found
 nothing better, which is the single most expensive confusion this layer can
-create — and as of this phase it is a live one, because annealing cannot run on
-a native institution at all.
+create. It was a live one when this file was written: annealing could not run on
+a native institution at all, and the stage reporting is what made that visible
+rather than leaving schools quietly unoptimised. The native soft cost has since
+closed the gap, and test_improvement_now_runs_on_a_native_institution is the
+replacement for the test that recorded it.
 
 **A solve never blocks a request, and never runs unbounded.** comp05 proves an
 unbounded search never returns; a free-tier host kills the request long before
@@ -49,23 +52,24 @@ def test_a_skipped_stage_always_carries_a_reason():
                 assert stage.skipped_because, f"{stage.name} skipped without a reason"
 
 
-def test_improvement_is_reported_as_skipped_on_a_native_institution():
+def test_improvement_now_runs_on_a_native_institution():
     """
-    **THE PHASE 8 FINDING.** solve_annealing reads instance.courses,
-    .curricula and .course_of_event, which only the ITC adapter supplies. A
-    school therefore gets a feasible timetable with NO soft-cost optimisation:
-    oversized rooms, subjects bunched onto one day, nothing improved.
+    **THE REPLACEMENT FOR THE TEST THAT WAS SUPPOSED TO FAIL.**
 
-    This test pins the current, honest behaviour rather than the desired one.
-    When the native soft cost lands, this test should fail and be replaced by
-    one asserting the stage ran — that failure is the point.
+    Written at Step 8.1 asserting the opposite: that improvement was SKIPPED on
+    a school, because solve_annealing read instance.courses, .curricula and
+    .course_of_event and a school supplied none of them. The note on it said it
+    should fail once the native soft cost landed, and that is exactly how the
+    gap was closed -- the whole suite went red on this one test and nothing
+    else, which is a far louder signal than a comment saying the same thing,
+    because a comment cannot interrupt anybody.
     """
-    job = run_pipeline(parse_institution(SCHOOL), anneal_budget=0.2)
+    job = run_pipeline(parse_institution(SCHOOL), anneal_budget=0.3)
     improvement = stage_named(job, "improvement")
 
-    assert improvement.ran is False
-    assert "soft-cost" in improvement.skipped_because
-    assert improvement.soft_cost is None
+    assert improvement.ran is True
+    assert improvement.skipped_because == ""
+    assert improvement.soft_cost is not None
 
 
 def test_improvement_runs_on_an_itc_instance():
