@@ -124,12 +124,41 @@ class _Feasible:
         self.domain_set: dict[str, set[int]] = {
             eid: set(atoms) for eid, atoms in self.domain.items()
         }
-        # Rooms big enough for each event. ITC sets min_capacity to 0, so this
-        # is usually every room — but it is a hard floor on our own data.
+        # Rooms each event may legally occupy. THREE filters, and two of them
+        # were missing until a native instance exposed them -- ITC has no room
+        # kinds and no roomless events, so neither case existed when this was
+        # written.
+        #
+        #   capacity   ITC sets min_capacity to 0, so this is usually every
+        #              room, but it is a hard floor on our own data.
+        #   KIND       a chemistry practical needs the lab. DSATUR has filtered
+        #              on this since the native schema landed; annealing did not,
+        #              so it moved all four practicals out of the lab into
+        #              ordinary classrooms -- and because the validator did not
+        #              check kind either, nothing complained. Measured, then
+        #              fixed here and in core/validator.py.
+        #   NEEDS ONE  an event with needs_room=False already names its room
+        #              among its resources (assembly in the hall). Assigning it
+        #              one as well makes the event claim the same room twice and
+        #              clash WITH ITSELF -- a hard violation produced by the
+        #              optimiser, which is the one thing annealing promised never
+        #              to do.
         rooms = self.problem.rooms()
         self.rooms_for: dict[str, list[str]] = {
-            eid: [r.id for r in rooms if r.capacity >= ev.min_capacity]
+            eid: (
+                []
+                if not ev.needs_room
+                else [
+                    r.id
+                    for r in rooms
+                    if r.capacity >= ev.min_capacity
+                    and (ev.room_kind is None or r.room_kind == ev.room_kind)
+                ]
+            )
             for eid, ev in self.events.items()
+        }
+        self.rooms_allowed: dict[str, set[str]] = {
+            eid: set(ids) for eid, ids in self.rooms_for.items()
         }
         self.busy: dict[tuple[str, int], str] = {}
         for event_id, placement in assignment.items():
@@ -153,8 +182,24 @@ class _Feasible:
             self.busy.pop(cell, None)
 
     def _free(self, event_id: str, atom: int, room_id: str | None) -> bool:
-        """Nothing else holds any cell this placement would need."""
+        """
+        This placement is legal and nothing else holds a cell it would need.
+
+        THE ROOM CHECK LIVES HERE, not in the move generators, because this is
+        the chokepoint every move passes through. Filtering the candidate list
+        stops change_room from PROPOSING an illegal room, but `swap` never
+        consults that list: it hands two events each other's rooms directly, so
+        a practical could be swapped into a classroom while every candidate list
+        stayed correct. Measured -- all four science practicals left the lab.
+        A check at each caller is a check the next move forgets; a check here
+        covers the moves that exist and the ones added later.
+        """
         if atom not in self.domain_set[event_id]:
+            return False
+        if room_id is None:
+            if self.events[event_id].needs_room:
+                return False
+        elif room_id not in self.rooms_allowed[event_id]:
             return False
         for cell in self._cells(event_id, atom, room_id):
             holder = self.busy.get(cell)

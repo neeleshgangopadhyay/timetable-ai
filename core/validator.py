@@ -189,6 +189,44 @@ def check_rooms(problem: Problem, assignment: Assignment) -> list[Violation]:
                     event_ids=(event_id,),
                 )
             )
+        elif event.room_kind is not None and room.room_kind != event.room_kind:
+            # ADDED after annealing was caught moving every science practical out
+            # of the lab and into a classroom. The schema calls room kind a hard
+            # requirement and refuses an activity whose kind no room provides, so
+            # a timetable that breaks it is invalid -- but until now only DSATUR
+            # enforced it, which made the rule a property of one code path rather
+            # than of the model. Any future mover gets caught here instead.
+            #
+            # A no-op for ITC: room_kind is None on every event, and None means
+            # no requirement.
+            violations.append(
+                Violation(
+                    kind="room",
+                    detail=(
+                        f"'{event.name}' needs a {event.room_kind} but "
+                        f"{room.name} is a {room.room_kind or 'room of no stated kind'}"
+                    ),
+                    event_ids=(event_id,),
+                )
+            )
+
+        if not event.needs_room and placement.room_id is not None:
+            # The self-clash. Such an event already carries its room among its
+            # resources, so a second assignment makes it claim the room twice and
+            # double-book against itself. Reported here as what it is, rather
+            # than as the baffling "X is needed by both X and X" that
+            # find_double_bookings produces downstream.
+            violations.append(
+                Violation(
+                    kind="room",
+                    detail=(
+                        f"'{event.name}' needs no room of its own but was assigned "
+                        f"{room.name if room else placement.room_id}; it already "
+                        "holds its room as a resource"
+                    ),
+                    event_ids=(event_id,),
+                )
+            )
     return violations
 
 

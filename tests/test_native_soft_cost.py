@@ -306,11 +306,21 @@ def test_annealing_runs_on_a_school_and_never_makes_it_worse():
     assert validate(instance.problem, improved.assignment).violations == []
 
 
-def test_annealing_never_generates_a_move_for_a_pinned_fixed_block():
+def test_annealing_never_moves_or_rerooms_a_pinned_fixed_block():
     """
-    Named in soft_state.relocate's guard, which claims the cost-unit-less branch
-    is unreachable. "Unreachable" is a claim with a shelf life, so it gets a test:
-    a pinned event has exactly one feasible start, so no relocation exists.
+    **THIS TEST USED TO CHECK ONLY HALF OF ITS OWN CLAIM**, and the missing half
+    was where the bug lived.
+
+    It asserted that a pinned event keeps its start_atom -- true, and never in
+    doubt, because a pinned event has exactly one feasible start. It said nothing
+    about the ROOM. Annealing's change_room move happily gave the assembly a
+    room it does not need, and since such an event already carries its room among
+    its resources, the result claimed that room twice and double-booked against
+    itself: a hard violation produced by the optimiser, which is precisely what
+    annealing guarantees it will never do.
+
+    The guard in soft_state.relocate called that branch "unreachable because a
+    pinned event cannot move". Correct about time, wrong about rooms.
     """
     instance = school()
     fixed_event = instance.fixed_blocks["assembly"].event_id
@@ -320,8 +330,19 @@ def test_annealing_never_generates_a_move_for_a_pinned_fixed_block():
     assert len(event.feasible_starts(instance.problem.grid)) == 1
 
     seed = solve_dsatur(instance.problem)
-    improved = solve_annealing(instance, seed.assignment, seed=0, time_budget=1.0)
-    assert improved.assignment[fixed_event].start_atom == event.pinned_atom
+    improved = solve_annealing(instance, seed.assignment, seed=0, time_budget=1.5)
+    after = improved.assignment[fixed_event]
+
+    assert after.start_atom == event.pinned_atom
+
+    # THIS block names no room, so it genuinely needs one and annealing may
+    # legitimately move it between rooms -- asserting the room never changes
+    # would be asserting a constraint that does not exist. The room-constancy
+    # claim belongs to a block that NAMES its room, where needs_room is False and
+    # the answer must stay None:
+    # test_annealing_leaves_a_roomless_event_without_a_room.
+    assert event.needs_room is True
+    assert after.room_id is not None
 
 
 # --- period adjacency (the fifth adapter gap) -----------------------------
@@ -429,3 +450,90 @@ def test_two_lessons_in_consecutive_periods_are_not_isolated():
         "e9#0": Placement(start_atom=starts[5], room_id="c2"),
     }
     assert soft_cost(instance, apart).curriculum_compactness > 0
+
+
+# --- room legality under annealing (gaps six and seven) --------------------
+
+ROOMED = {
+    **{k: v for k, v in SCHOOL.items() if k != "fixed_blocks"},
+    "fixed_blocks": [
+        {"id": "assembly", "name": "Assembly", "day": "Mon", "period": 1,
+         "groups": ["g9", "g8"], "people": ["t3"], "room": "hall"}
+    ],
+}
+
+
+def roomed_school():
+    """A fixed block that NAMES its room, so needs_room is False."""
+    return parse_institution(json.loads(json.dumps(ROOMED)))
+
+
+def test_a_named_room_makes_the_block_need_no_room_of_its_own():
+    instance = roomed_school()
+    event = instance.problem.events[instance.fixed_blocks["assembly"].event_id]
+
+    assert event.needs_room is False
+    assert "hall" in event.resource_ids
+
+
+def test_annealing_leaves_a_roomless_event_without_a_room():
+    """
+    **GAP SIX.** The room candidate list was built for every event, filtered only
+    by capacity -- and a fixed block has min_capacity 0, so every room qualified.
+    Annealing assigned the hall to an event already holding the hall, and the
+    validator then reported the baffling "Assembly Hall is needed by both
+    fixed:assembly and fixed:assembly".
+    """
+    from core.validator import validate
+
+    instance = roomed_school()
+    seed = solve_dsatur(instance.problem)
+    improved = solve_annealing(instance, seed.assignment, seed=0, time_budget=2.0)
+
+    fixed_event = instance.fixed_blocks["assembly"].event_id
+    assert improved.assignment[fixed_event].room_id is None
+    assert validate(instance.problem, improved.assignment).violations == []
+
+
+def test_annealing_never_puts_a_practical_outside_its_room_kind():
+    """
+    **GAP SEVEN, and the one that was silent.** DSATUR has filtered on room kind
+    since the native schema landed; annealing never did, and the validator did
+    not check it either -- so all four science practicals were moved out of the
+    lab into ordinary classrooms and nothing complained at any layer.
+    """
+    instance = school()
+    seed = solve_dsatur(instance.problem)
+    improved = solve_annealing(instance, seed.assignment, seed=0, time_budget=2.0)
+
+    for event_id, placement in improved.assignment.items():
+        event = instance.problem.events[event_id]
+        if event.room_kind is None or placement.room_id is None:
+            continue
+        assert instance.rooms[placement.room_id].kind == event.room_kind, (
+            f"{event_id} needs a {event.room_kind} but sits in a "
+            f"{instance.rooms[placement.room_id].kind}"
+        )
+
+
+def test_the_room_check_covers_swaps_and_not_just_the_candidate_list():
+    """
+    WHY THE CHECK IS IN _free AND NOT THE MOVE GENERATORS. Filtering the
+    candidate list stops change_room from proposing an illegal room, but `swap`
+    never consults that list -- it hands two events each other's rooms directly.
+    Fixing only the list left every practical still escaping the lab.
+
+    Driven here through the real move mix at a long budget, so swaps are
+    certainly generated, then checked against the validator rather than by
+    inspecting internals.
+    """
+    from core.validator import validate
+
+    instance = school()
+    seed = solve_dsatur(instance.problem)
+    improved = solve_annealing(
+        instance, seed.assignment, seed=3, time_budget=2.5,
+        move_weights=(1, 1, 4),
+    )
+    assert improved.stats.moves_tried > 1000
+    assert validate(instance.problem, improved.assignment).violations == []
