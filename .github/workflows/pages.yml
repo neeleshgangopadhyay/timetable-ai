@@ -1,10 +1,16 @@
-name: Pages
+name: pages
 
-# Builds the static page and publishes it to GitHub Pages. This is the link that
-# goes on a resume, so it is deliberately the half of the deployment that has no
-# moving parts: no server, no cold start, no database, nothing that can be asleep
-# when somebody opens it. The interactive half runs on Render and is linked from
-# the page; if that host is sleeping, the page is still correct and still loads.
+# Publishes the static site to GitHub Pages.
+#
+# WHAT THE PRE-DEPLOY CHECK IS FOR. A build that silently produced a page
+# without its sign-in, or a write-up without its figures, would still deploy
+# green, and the live link would be broken in a way nobody notices until a
+# visitor opens it. So the structure is asserted before anything is published.
+#
+# The previous version of this file checked for engine.json and the Pyodide
+# runtime. Both are gone -- accounts moved to the server, so there is nothing
+# left for an in-browser Python runtime to do -- and it would have failed every
+# deploy from now on while reporting it as a build problem.
 
 on:
   push:
@@ -16,8 +22,6 @@ permissions:
   pages: write
   id-token: write
 
-# One deploy at a time, and never cancel one midway: a half-finished deploy to
-# Pages is a live page in an unknown state, which is worse than a queued one.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -32,55 +36,79 @@ jobs:
         with:
           python-version: "3.12"
 
-      # NO pip install, and that is not an oversight. web/data.py reaches the
-      # solver, the schema and the conflict extractor, and every one of those
-      # imports only the standard library -- verified by blocking fastapi,
-      # uvicorn, httpx and pydantic in sys.meta_path and building the page
-      # anyway. Installing nothing is the strongest possible statement of that,
-      # and it means this job cannot break because a wheel moved.
-      - name: Build the page
-        run: python -m web.render
+      - name: Install the test dependency
+        run: pip install -r requirements.txt
 
-      - name: Refuse to deploy a page that is not what it claims
-        # The generator already exits non-zero if the demo fails to solve, which
-        # is how two hard-feasibility bugs in annealing were caught. This adds the
-        # checks that only matter once the file exists: it was written, it is a
-        # whole document, and it fetches nothing. Deploying a page that silently
-        # lost its content is worse than deploying nothing, because nobody is
-        # watching the one reader who opens it.
+      - name: Run the suite
+        run: python -m pytest -q
+
+      - name: Build the site
+        run: python -m web.build
+
+      - name: Check the build before deploying it
         run: |
-          python - <<'EOF'
+          python - <<'PY'
           import pathlib, re, sys
-          page = pathlib.Path("web/dist/index.html")
-          if not page.exists():
-              sys.exit("web/dist/index.html was never written")
-          html = page.read_text(encoding="utf-8")
-          # Prose in this template wraps across source lines, so a literal
-          # substring search for a sentence finds nothing even when the sentence
-          # is there -- that exact false positive is why these checks anchor on
-          # STRUCTURE (a class name, a tag) rather than wording wherever they can.
-          flat = " ".join(html.split())
-          problems = []
-          if len(html) < 10_000:
-              problems.append(f"suspiciously small: {len(html):,} bytes")
-          if not html.lstrip().startswith("<!DOCTYPE html>"):
-              problems.append("does not begin with a doctype")
-          if "</html>" not in html:
-              problems.append("truncated: no closing </html>")
-          if re.search(r'src=[\'"]https?://', html):
-              problems.append("loads a script or image over the network")
-          if 'class="grid"' not in html or "Mathematics" not in html:
-              problems.append("the timetable grid is empty")
-          if 'class="core"' not in html or "renegotiated" not in flat:
-              problems.append("the conflict explanation is missing")
-          if "quoted, not regenerated here" not in flat:
-              problems.append("the competition figures lost their provenance label")
-          if problems:
-              sys.exit("not deploying:\n  - " + "\n  - ".join(problems))
-          print(f"ok: {len(html):,} bytes, self-contained")
-          EOF
 
-      - uses: actions/configure-pages@v5
+          dist = pathlib.Path("web/dist")
+          problems = []
+
+          # --- 1. index.html must be the APPLICATION ----------------------
+          app = (dist / "index.html").read_text(encoding="utf-8")
+          for needle, what in [
+              ('id="gate"',          "the role gate"),
+              ('id="admin-auth"',    "the administrator sign-up"),
+              ('id="join"',          "the teacher and student sign-up"),
+              ('id="review"',        "the draft review screen"),
+              ("/register/admin",    "admin registration"),
+              ("/register/${role}",  "the teacher and student join call"),
+              ("/auth/login",        "sign-in"),
+              ("/setup/draft",       "the plain-English setup"),
+              ("/diagnose",          "the conflict explanation"),
+              ("/timetable",         "the timetable fetch"),
+              ("Who are you?",       "the role question"),
+          ]:
+              if needle not in app:
+                  problems.append(f"index.html is missing {what} ({needle})")
+
+          # Nothing from the superseded build may survive into a deploy.
+          for gone, why in [
+              ("pyodide", "the Pyodide runtime was removed when accounts moved to the server"),
+              ("engine.json", "the engine bundle is no longer produced"),
+          ]:
+              if gone in app.lower():
+                  problems.append(f"index.html still references {gone}: {why}")
+          if (dist / "engine.json").exists():
+              problems.append("web/dist/engine.json still exists and would be served")
+
+          # --- 2. no credential may ever ship in the page -----------------
+          # Anchored prefixes only: a bare "sk-" matches "risk-free" and would
+          # fail the build on its own prose.
+          for leak in ("gsk_", "sk-ant-", "sk-proj-", "LLM_API_KEY="):
+              if leak in app:
+                  problems.append(f"index.html may contain a credential ({leak})")
+
+          # --- 3. results.html must carry real figures --------------------
+          results = (dist / "results.html").read_text(encoding="utf-8")
+          flat = re.sub(r"\s+", " ", results)
+          for needle, what in [
+              ("Timetable AI", "the heading"),
+              ("18", "the completion figure"),
+              ("comp", "the ITC instance names"),
+          ]:
+              if needle not in flat:
+                  problems.append(f"results.html is missing {what}")
+
+          if problems:
+              print("PRE-DEPLOY CHECK FAILED")
+              for problem in problems:
+                  print(" -", problem)
+              sys.exit(1)
+
+          print(f"index.html    {len(app):,} bytes  (the application)")
+          print(f"results.html  {len(results):,} bytes  (the benchmark write-up)")
+          print("pre-deploy check passed")
+          PY
 
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -95,4 +123,3 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-        

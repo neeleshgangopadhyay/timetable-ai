@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timetable AI</title>
+<meta name="description" content="Build a timetable for a school, college or
+kindergarten. Admins set up and generate, teachers submit their own availability
+in plain English, students see their own week.">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --ink:#16181d;--muted:#5c6370;--line:#dfe2e7;--bg:#f7f7f5;--card:#fff;
+  --accent:#1b5e8a;--good:#1d7a4c;--bad:#a4332a;--warn:#9a5b08;--fixed:#f2eee3;
+}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:0 18px 70px}
+header{padding:26px 0 4px;display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
+h1{font-size:1.45rem;margin:0;letter-spacing:-0.02em}
+h2{font-size:1.1rem;margin:0 0 12px;letter-spacing:-0.01em}
+h3{font-size:.95rem;margin:18px 0 8px;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:18px 20px;margin:16px 0}
+label{display:block;font-size:.82rem;color:var(--muted);margin:0 0 3px}
+input,select,textarea{font:inherit;font-size:.92rem;padding:7px 9px;width:100%;
+  border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
+textarea{min-height:120px;resize:vertical;line-height:1.55}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button{font:inherit;font-size:.92rem;padding:8px 16px;border-radius:8px;cursor:pointer;
+  border:1px solid var(--ink);background:var(--ink);color:#fff}
+button.ghost{background:var(--card);color:var(--ink)}
+button.small{padding:4px 10px;font-size:.84rem}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0 0 10px}
+.row>div{flex:1 1 130px;min-width:0}
+.row>button{flex:0 0 auto}
+.muted{color:var(--muted)}
+.small{font-size:.85rem}
+.pill{display:inline-block;font-size:.76rem;padding:2px 9px;border-radius:999px;
+  border:1px solid var(--line);color:var(--muted);background:var(--card)}
+.pill.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.note{padding:11px 14px;border-radius:9px;margin:12px 0;font-size:.9rem}
+.note.bad{background:#fdf1ef;border:1px solid #f0cdc7;color:var(--bad)}
+.note.good{background:#eff7f2;border:1px solid #c6e3d3;color:var(--good)}
+.note.warn{background:#fdf6e9;border:1px solid #ecd8ae;color:var(--warn)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line)}
+th{font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.tt{font-size:.78rem;min-width:600px}
+table.tt th,table.tt td{border:1px solid var(--line);vertical-align:top;padding:5px 7px}
+table.tt td.slot{background:var(--card)}
+table.tt td.free{background:transparent;color:var(--muted)}
+table.tt .s{font-weight:600;display:block}
+table.tt .m{color:var(--muted);font-size:.74rem;display:block}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.hidden{display:none}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.roles button{display:block;text-align:left;padding:16px 18px;height:100%;
+  background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.roles button:hover{border-color:var(--ink)}
+.roles strong{display:block;font-size:1.02rem;margin-bottom:3px}
+.roles span{display:block;font-size:.84rem;color:var(--muted);font-weight:400;line-height:1.45}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);
+  border-top-color:var(--accent);border-radius:50%;animation:r .7s linear infinite;
+  vertical-align:-2px;margin-right:7px}
+@keyframes r{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.del{border-color:var(--line);background:var(--card);color:var(--muted);
+  padding:4px 9px;font-size:.84rem}
+ul.core{margin:8px 0;padding-left:20px}
+ul.core li{margin:4px 0}
+.crumb{font-size:.84rem;color:var(--muted);margin:0 0 4px}
+.crumb a{color:var(--accent);cursor:pointer;text-decoration:underline}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);
+  color:var(--muted);font-size:.84rem}
+a{color:var(--accent)}
+code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
+.code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.15rem;
+  letter-spacing:.12em;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Timetable AI</h1>
+  <span class="muted small" id="server-note"></span>
+</header>
+
+<!-- ============================ THE ROLE GATE ============================ -->
+<section id="gate" class="card">
+  <h2>Who are you?</h2>
+  <p class="small muted" style="margin:0 0 14px">
+    Everyone sees a different timetable, and the difference is enforced by the
+    server rather than by hiding buttons.
+  </p>
+  <div class="roles">
+    <button type="button" onclick="go('admin')">
+      <strong>Administrator</strong>
+      <span>Principal, dean, student welfare or registrar. Set the institution
+      up, collect availability, and generate the timetable.</span>
+    </button>
+    <button type="button" onclick="go('teacher')">
+      <strong>Teacher</strong>
+      <span>Say when you cannot teach, in your own words, and see your week once
+      it is built.</span>
+    </button>
+    <button type="button" onclick="go('student')">
+      <strong>Student</strong>
+      <span>See your own class's timetable. Read-only.</span>
+    </button>
+  </div>
+  <div id="gate-msg"></div>
+</section>
+
+<!-- ============================ ADMIN: SIGN UP =========================== -->
+<section id="admin-auth" class="card hidden">
+  <p class="crumb"><a onclick="go(null)">&larr; not an administrator?</a></p>
+  <h2>Administrator</h2>
+  <div class="tabs">
+    <button class="ghost small on" type="button" data-pane="admin-new"
+            onclick="pane('admin-new')">Set up a new institution</button>
+    <button class="ghost small" type="button" data-pane="admin-in"
+            onclick="pane('admin-in')">Sign in</button>
+  </div>
+
+  <div id="admin-new">
+    <div class="row">
+      <div style="flex:2 1 200px"><label for="a-name">Your name</label>
+        <input id="a-name" placeholder="Anita Nair"></div>
+      <div style="flex:1 1 150px"><label for="a-title">Your title</label>
+        <select id="a-title">
+          <option value="principal">Principal</option>
+          <option value="dean">Dean</option>
+          <option value="student_welfare">Student welfare</option>
+          <option value="registrar">Registrar</option>
+        </select></div>
+      <div style="flex:1 1 170px"><label for="a-pw">Choose a password</label>
+        <input id="a-pw" type="password" placeholder="at least 8 characters"></div>
+    </div>
+    <label style="display:flex;align-items:center;gap:7px;font-size:.88rem;color:var(--ink)">
+      <input id="a-teaches" type="checkbox" style="width:auto"> I also teach
+    </label>
+    <p class="small muted" style="margin:4px 0 16px">
+      If you teach as well as administer, that is one account with both
+      capabilities &mdash; not two logins. Two accounts would not clash with each
+      other, so you could be booked into a lesson and a meeting at the same time.
+    </p>
+
+    <h3>What kind of institution?</h3>
+    <div class="tabs" id="kinds"></div>
+
+    <h3>Describe it</h3>
+    <p class="small muted" style="margin:0 0 10px">
+      Write a paragraph and a language model will draft the structure for you to
+      check. It creates nothing &mdash; you review every row and correct it
+      before anything exists.
+    </p>
+    <textarea id="a-describe"></textarea>
+    <div class="row" style="margin-top:10px">
+      <button type="button" onclick="doDraft()" id="draft-btn">Draft it for me</button>
+      <button class="ghost" type="button" onclick="pane('admin-form')">Fill in a form instead</button>
+    </div>
+    <div id="draft-msg"></div>
+  </div>
+
+  <div id="admin-in" class="hidden">
+    <div class="row">
+      <div style="flex:1 1 150px"><label for="ai-code">Join code</label>
+        <input id="ai-code" placeholder="X6KFCT" style="text-transform:uppercase"></div>
+      <div style="flex:2 1 170px"><label for="ai-id">Your sign-in id</label>
+        <input id="ai-id" placeholder="p_anita_nair"></div>
+      <div style="flex:1 1 150px"><label for="ai-pw">Password</label>
+        <input id="ai-pw" type="password"></div>
+      <button type="button" onclick="doLogin('ai')">Sign in</button>
+    </div>
+    <div id="ai-msg"></div>
+  </div>
+
+  <div id="admin-form" class="hidden">
+    <p class="small muted">The form is on the way. For now, describe the
+    institution in words above &mdash; it reaches exactly the same schema.</p>
+    <button class="ghost small" type="button" onclick="pane('admin-new')">Back</button>
+  </div>
+</section>
+
+<!-- ======================= ADMIN: REVIEW THE DRAFT ======================= -->
+<section id="review" class="card hidden">
+  <p class="crumb"><a onclick="pane('admin-new')">&larr; rewrite the description</a></p>
+  <h2>Check this before it exists</h2>
+  <div id="review-body"></div>
+  <div class="row" style="margin-top:18px">
+    <button type="button" onclick="createFromDraft()" id="create-btn">
+      This is right &mdash; create it</button>
+    <button class="ghost" type="button" onclick="pane('admin-new')">Start again</button>
+  </div>
+  <div id="review-msg"></div>
+</section>
+
+<!-- ===================== TEACHER / STUDENT: SIGN UP ====================== -->
+<section id="join" class="card hidden">
+  <p class="crumb"><a onclick="go(null)">&larr; not a <span id="join-what">teacher</span>?</a></p>
+  <h2 id="join-title">Teacher</h2>
+  <p class="small muted" style="margin:0 0 14px" id="join-blurb"></p>
+  <div class="tabs">
+    <button class="ghost small on" type="button" data-pane="join-new"
+            onclick="pane('join-new')">First time here</button>
+    <button class="ghost small" type="button" data-pane="join-in"
+            onclick="pane('join-in')">Sign in</button>
+  </div>
+
+  <div id="join-new">
+    <div class="row">
+      <div style="flex:1 1 140px"><label for="j-code">Join code</label>
+        <input id="j-code" placeholder="X6KFCT" style="text-transform:uppercase"></div>
+      <div style="flex:2 1 180px"><label for="j-name">Your full name</label>
+        <input id="j-name" placeholder="Rajesh Sharma"></div>
+      <div style="flex:1 1 160px"><label for="j-pw">Choose a password</label>
+        <input id="j-pw" type="password" placeholder="at least 8 characters"></div>
+    </div>
+    <div class="row" id="j-extra-row">
+      <div style="flex:1 1 100%"><label id="j-extra-label" for="j-extra"></label>
+        <input id="j-extra"></div>
+    </div>
+    <button type="button" onclick="doJoin()" id="join-btn">Create my account</button>
+    <div id="join-msg"></div>
+  </div>
+
+  <div id="join-in" class="hidden">
+    <div class="row">
+      <div style="flex:1 1 140px"><label for="ji-code">Join code</label>
+        <input id="ji-code" placeholder="X6KFCT" style="text-transform:uppercase"></div>
+      <div style="flex:2 1 170px"><label for="ji-id">Your sign-in id</label>
+        <input id="ji-id" placeholder="t_sharma"></div>
+      <div style="flex:1 1 150px"><label for="ji-pw">Password</label>
+        <input id="ji-pw" type="password"></div>
+      <button type="button" onclick="doLogin('ji')">Sign in</button>
+    </div>
+    <div id="ji-msg"></div>
+  </div>
+</section>
+
+<!-- ============================== SIGNED IN ============================== -->
+<section id="home" class="card hidden">
+  <div class="row" style="margin:0 0 4px">
+    <div style="flex:2 1 240px">
+      <h2 style="margin:0" id="me-name"></h2>
+      <div class="small muted" id="me-roles"></div>
+    </div>
+    <button class="ghost small" type="button" onclick="signOut()">Sign out</button>
+  </div>
+  <div id="me-where" class="small muted"></div>
+  <div id="home-body"></div>
+</section>
+
+<section id="result" class="card hidden">
+  <h2 id="result-title">Timetable</h2>
+  <div id="result-body"></div>
+</section>
+
+<footer>
+  <p>Graph colouring, backtracking with forward checking, simulated annealing and
+  QuickXplain conflict extraction.
+  <a href="results.html">Benchmarks against the ITC-2007 instances</a> &middot;
+  <a href="https://github.com/neeleshgangopadhyay/timetable-ai">Source</a></p>
+  <p class="small">Accounts live in the server's memory and are lost when the
+  free instance sleeps after fifteen idle minutes. That is a deliberate choice
+  for a portfolio deployment, not an oversight.</p>
+</footer>
+</div>
+
+<script>
+// ==========================================================================
+// the API
+// ==========================================================================
+//
+// Same origin by default, so the page works unchanged whether it is served by
+// uvicorn in development or from a static host pointed at a deployed API. The
+// override exists because GitHub Pages and Render are different origins.
+const API = (function () {
+  const override = new URLSearchParams(location.search).get("api");
+  if (override) return override.replace(/\/$/, "");
+  if (location.hostname.endsWith("github.io")) {
+    return "https://timetable-ai.onrender.com";
+  }
+  return location.origin;
+})();
+
+let token = null, roles = [], me = null, joinCode = null, draft = null;
+let kind = "school";
+
+// Vocabulary, because a kindergarten does not have "subjects" and a university
+// does not have "classes". The schema is identical underneath; only the words
+// the user reads change, which is the whole difference between software that
+// fits an institution and software it has to be bent around.
+const KINDS = {
+  kindergarten: {
+    label: "Kindergarten", group: "Group", groups: "Groups",
+    subject: "Activity", subjects: "Activities", teacher: "Teacher",
+    periodMinutes: 30, periods: 5, start: "09:00",
+    example: "We are Sunflower Kindergarten. Mornings only, Monday to Friday, " +
+      "five half-hour activity slots starting at nine with a snack break after " +
+      "the second. Two groups of twenty: Butterflies and Caterpillars. Two " +
+      "teachers, who each take story time, music and outdoor play with both " +
+      "groups twice a week.",
+  },
+  school: {
+    label: "School", group: "Class", groups: "Classes",
+    subject: "Subject", subjects: "Subjects", teacher: "Teacher",
+    periodMinutes: 40, periods: 7, start: "08:30",
+    example: "We are Rosewood Secondary School. Monday to Friday with seven " +
+      "forty-minute periods, a short break after period two and lunch after " +
+      "period four. Two classes: 9A with 42 children and 10A with 38. Rajesh " +
+      "Sharma teaches maths to both, six lessons a week each. Meera Iyer " +
+      "teaches English to both, four a week. There is one science lab and each " +
+      "class does two double practicals a week in it.",
+  },
+  college: {
+    label: "College or university", group: "Section", groups: "Sections",
+    subject: "Course", subjects: "Courses", teacher: "Lecturer",
+    periodMinutes: 60, periods: 6, start: "09:00",
+    example: "We are the Department of Computer Science. Monday to Friday, six " +
+      "one-hour slots from nine, with an hour for lunch after the third. Two " +
+      "sections of sixty second-year students. Dr Sharma lectures Algorithms " +
+      "three hours a week to each section, Dr Iyer lectures Databases three " +
+      "hours, and both sections have a two-hour lab each week in the computing " +
+      "laboratory, which seats thirty.",
+  },
+};
+
+function vocab() { return KINDS[kind]; }
+
+async function api(path, { method = "GET", body = null, auth = true } = {}) {
+  const headers = {};
+  if (body) headers["Content-Type"] = "application/json";
+  if (auth && token) headers.Authorization = "Bearer " + token;
+
+  let response;
+  try {
+    response = await fetch(API + path, {
+      method, headers, body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    // A free instance that has slept takes 30-60s to answer its first request,
+    // and a bare "failed to fetch" reads as broken rather than as waking.
+    throw new Error(
+      "The server could not be reached. On the free tier it sleeps after " +
+      "fifteen idle minutes and takes up to a minute to wake, so this is " +
+      "often worth one retry. (" + String(err) + ")"
+    );
+  }
+
+  let payload = null;
+  try { payload = await response.json(); } catch (_) { /* 204 and friends */ }
+
+  if (!response.ok) {
+    const detail = payload && (payload.detail || payload.message);
+    const error = new Error(
+      typeof detail === "string" ? detail
+        : detail ? JSON.stringify(detail)
+        : `HTTP ${response.status}`
+    );
+    error.status = response.status;
+    error.payload = payload;
+    throw error;
+  }
+  return payload;
+}
+
+// ==========================================================================
+// helpers
+// ==========================================================================
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function el(id) { return document.getElementById(id); }
+function show(id) { el(id).classList.remove("hidden"); }
+function hide(id) { el(id).classList.add("hidden"); }
+function note(target, cls, html) {
+  el(target).innerHTML = `<div class="note ${cls}">${html}</div>`;
+}
+function clear(target) { el(target).innerHTML = ""; }
+function busy(id, on, label) {
+  const b = el(id);
+  b.disabled = on;
+  if (on) { b.dataset.was = b.textContent; b.textContent = label || "Working…"; }
+  else if (b.dataset.was) { b.textContent = b.dataset.was; }
+}
+
+// ==========================================================================
+// navigation
+// ==========================================================================
+function go(which) {
+  for (const id of ["gate", "admin-auth", "join", "home", "result", "review"]) hide(id);
+  clear("gate-msg");
+  if (!which) { show("gate"); return; }
+
+  if (which === "admin") {
+    paintKinds();
+    pane("admin-new");
+    show("admin-auth");
+    return;
+  }
+
+  const teacher = which === "teacher";
+  el("join-what").textContent = teacher ? "teacher" : "student";
+  el("join-title").textContent = teacher ? "Teacher" : "Student";
+  el("join-blurb").textContent = teacher
+    ? "Your administrator will have given you a join code. If they have already "
+      + "listed you, this takes over that account and your lessons come with it."
+    : "Your join code comes from your school. You will be able to see your own "
+      + "timetable and nothing else.";
+  el("j-extra-label").textContent = teacher
+    ? "Subjects you teach (optional, comma separated)"
+    : "Which class are you in?";
+  el("j-extra").placeholder = teacher ? "Mathematics, Physics" : "Class 9A";
+  el("join").dataset.role = which;
+  pane("join-new");
+  show("join");
+}
+
+function pane(id) {
+  for (const group of [["admin-new", "admin-in", "admin-form"],
+                       ["join-new", "join-in"]]) {
+    if (!group.includes(id)) continue;
+    group.forEach(p => el(p).classList.toggle("hidden", p !== id));
+    document.querySelectorAll("[data-pane]").forEach(b =>
+      b.classList.toggle("on", b.dataset.pane === id));
+  }
+  if (id === "admin-new") { hide("review"); show("admin-auth"); }
+}
+
+function paintKinds() {
+  el("kinds").innerHTML = Object.entries(KINDS).map(([key, v]) =>
+    `<button class="ghost small${key === kind ? " on" : ""}" type="button"
+       onclick="setKind('${key}')">${esc(v.label)}</button>`).join("");
+  if (!el("a-describe").value.trim() || el("a-describe").dataset.fromExample) {
+    el("a-describe").value = vocab().example;
+    el("a-describe").dataset.fromExample = "1";
+  }
+}
+
+function setKind(next) {
+  kind = next;
+  // Replace the example only while it is still an example. Somebody who has
+  // started writing about their own school should not lose it to a tab click.
+  if (el("a-describe").dataset.fromExample) {
+    el("a-describe").value = vocab().example;
+  }
+  paintKinds();
+}
+
+el_ready();
+function el_ready() {
+  document.addEventListener("input", e => {
+    if (e.target && e.target.id === "a-describe") {
+      delete e.target.dataset.fromExample;
+    }
+  });
+}
+
+// ==========================================================================
+// the AI draft
+// ==========================================================================
+async function doDraft() {
+  const text = el("a-describe").value.trim();
+  if (text.length < 10) {
+    note("draft-msg", "bad", "Describe the institution first.");
+    return;
+  }
+  busy("draft-btn", true, "Reading…");
+  clear("draft-msg");
+  try {
+    draft = await api("/setup/draft", { method: "POST", body: { text }, auth: false });
+    renderDraft();
+  } catch (err) {
+    note("draft-msg", err.status === 503 ? "warn" : "bad",
+      esc(err.message) +
+      (err.status === 503
+        ? ' <span class="small">The form reaches the same schema.</span>' : ""));
+  } finally {
+    busy("draft-btn", false);
+  }
+}
+
+function renderDraft() {
+  const v = vocab();
+  const s = draft.summary || {};
+  const bits = [];
+
+  if (draft.errors && draft.errors.length) {
+    bits.push(`<div class="note bad"><strong>This cannot be created as it
+      stands.</strong><ul class="core">` +
+      draft.errors.map(e => `<li>${esc(e)}</li>`).join("") + "</ul></div>");
+
+    // Show what the model actually said when it could not be used. Without it,
+    // a truncated reply, a refusal and plain prose all read as the same error
+    // and have three different fixes.
+    if (draft.raw_reply) {
+      bits.push(`<details><summary class="small muted" style="cursor:pointer">
+        What the model actually replied${draft.tokens ? ` (${draft.tokens.completion}
+        tokens)` : ""}</summary>
+        <pre style="background:#fff;padding:11px;border-radius:7px;overflow-x:auto;
+          font-size:.78rem;white-space:pre-wrap">${esc(draft.raw_reply)}</pre>
+        </details>`);
+    }
+  }
+
+  if (draft.usable) {
+    bits.push(`<table><tbody>
+      <tr><td>Name</td><td><strong>${esc(s.name)}</strong></td></tr>
+      <tr><td>Days a week</td><td class="num">${esc(s.days)}</td></tr>
+      <tr><td>${esc(v.teacher)}s</td><td class="num">${esc(s.staff)}</td></tr>
+      <tr><td>Rooms</td><td class="num">${esc(s.rooms)}</td></tr>
+      <tr><td>${esc(v.groups)}</td><td class="num">${esc(s.classes)}</td></tr>
+      <tr><td>${esc(v.subjects)}</td><td class="num">${esc(s.subjects)}</td></tr>
+      <tr><td>Lessons a week</td><td class="num">${esc(s.sessions_per_week)}</td></tr>
+    </tbody></table>`);
+  }
+
+  if (draft.assumptions && draft.assumptions.length) {
+    bits.push(`<h3>What it filled in that you did not say</h3>
+      <div class="note warn" style="margin-top:0"><ul class="core">` +
+      draft.assumptions.map(a => `<li>${esc(a)}</li>`).join("") +
+      `</ul><span class="small">Start your review here. Anything invented is
+      listed first.</span></div>`);
+  }
+
+  if (draft.warnings && draft.warnings.length) {
+    bits.push(`<h3>Worth a look</h3><div class="note warn" style="margin-top:0">
+      <ul class="core">` +
+      draft.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul></div>");
+  }
+
+  if (draft.institution) {
+    bits.push(`<h3>Every row, as drafted</h3>
+      <p class="small muted">Edit anything here before creating it. This is the
+      exact structure that will be created &mdash; nothing else is sent.</p>
+      <textarea id="draft-json" spellcheck="false"
+        style="min-height:300px;font-family:ui-monospace,Consolas,monospace;
+               font-size:.8rem">${esc(JSON.stringify(draft.institution, null, 2))}</textarea>`);
+  }
+
+  el("review-body").innerHTML = bits.join("");
+  el("create-btn").disabled = !draft.usable;
+  hide("admin-auth");
+  show("review");
+  el("review").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function createFromDraft() {
+  let institution;
+  try {
+    institution = JSON.parse(el("draft-json").value);
+  } catch (err) {
+    note("review-msg", "bad", "That is no longer valid JSON: " + esc(String(err)));
+    return;
+  }
+  const name = el("a-name").value.trim();
+  const password = el("a-pw").value;
+  if (!name) { note("review-msg", "bad", "Your name is needed."); return; }
+  if (password.length < 8) {
+    note("review-msg", "bad", "Choose a password of at least 8 characters.");
+    return;
+  }
+
+  busy("create-btn", true, "Creating…");
+  try {
+    const created = await api("/register/admin", {
+      method: "POST", auth: false,
+      body: {
+        name, password, title: el("a-title").value,
+        teaches: el("a-teaches").checked, institution,
+      },
+    });
+    adopt(created);
+    note("home-body", "good",
+      `<strong>${esc(institution.institution.name)} created.</strong>
+       Give this join code to your staff and students:
+       <div class="code" style="margin:8px 0">${esc(created.code)}</div>`);
+    await showAdmin();
+  } catch (err) {
+    note("review-msg", "bad", esc(err.message));
+  } finally {
+    busy("create-btn", false);
+  }
+}
+
+// ==========================================================================
+// accounts
+// ==========================================================================
+function adopt(body) {
+  token = body.access_token;
+  roles = body.roles || [];
+  me = body.name;
+  joinCode = body.code;
+  for (const id of ["gate", "admin-auth", "join", "review"]) hide(id);
+  el("me-name").textContent = body.name;
+  el("me-roles").innerHTML = roles.map(r =>
+    `<span class="pill on">${esc(r)}</span>`).join(" ");
+  el("me-where").innerHTML =
+    `Signed in as <code>${esc(body.person_id)}</code> at join code
+     <code>${esc(body.code)}</code>`;
+  show("home");
+}
+
+async function doJoin() {
+  const role = el("join").dataset.role;
+  const extra = el("j-extra").value.trim();
+  const body = {
+    code: el("j-code").value.trim(),
+    name: el("j-name").value.trim(),
+    password: el("j-pw").value,
+  };
+  if (!body.code || !body.name) {
+    note("join-msg", "bad", "A join code and your name are both needed.");
+    return;
+  }
+  if (body.password.length < 8) {
+    note("join-msg", "bad", "Choose a password of at least 8 characters.");
+    return;
+  }
+  if (role === "student") {
+    if (!extra) {
+      note("join-msg", "bad",
+        `Which ${vocab().group.toLowerCase()} are you in? Without it there is no
+         week to show you.`);
+      return;
+    }
+    body.group = extra;
+  } else if (extra) {
+    body.subjects = extra.split(",").map(s => s.trim()).filter(Boolean);
+  }
+
+  busy("join-btn", true, "Creating…");
+  clear("join-msg");
+  try {
+    adopt(await api(`/register/${role}`, { method: "POST", body, auth: false }));
+    await showHome();
+  } catch (err) {
+    note("join-msg", "bad", esc(err.message) +
+      (err.status === 409
+        ? ' <span class="small">Two people of your name are listed and guessing '
+          + 'would hand you somebody else&rsquo;s timetable.</span>' : ""));
+  } finally {
+    busy("join-btn", false);
+  }
+}
+
+async function doLogin(prefix) {
+  const body = {
+    code: el(prefix + "-code").value.trim(),
+    person_id: el(prefix + "-id").value.trim(),
+    password: el(prefix + "-pw").value,
+  };
+  clear(prefix + "-msg");
+  try {
+    adopt(await api("/auth/login", { method: "POST", body, auth: false }));
+    await showHome();
+  } catch (err) {
+    note(prefix + "-msg", "bad", esc(err.message));
+  }
+}
+
+function signOut() {
+  token = null; roles = []; me = null; joinCode = null; draft = null;
+  for (const id of ["home", "result"]) hide(id);
+  clear("home-body");
+  go(null);
+}
+
+async function showHome() {
+  if (roles.includes("admin")) { await showAdmin(); }
+  else { await showMine(); }
+}
+
+// ==========================================================================
+// the admin's institution
+// ==========================================================================
+async function showAdmin() {
+  const v = vocab();
+  const win = await api("/window");
+  const existing = el("home-body").innerHTML;
+
+  el("home-body").innerHTML = existing + `
+    <h3>Join code</h3>
+    <p class="small muted" style="margin:0 0 6px">Staff and students need this
+      to create their accounts.</p>
+    <div class="code">${esc(joinCode)}</div>
+
+    <h3>Availability window</h3>
+    <div class="row">
+      <div style="flex:0 0 auto">
+        <span class="pill${win.open ? " on" : ""}" id="win-state">${
+          win.open ? "open — staff may submit" : "closed"}</span>
+      </div>
+      <button class="ghost small" type="button" onclick="toggleWindow()"
+        id="win-btn">${win.open ? "Close the window" : "Reopen the window"}</button>
+    </div>
+    <p class="small muted" style="margin:0 0 6px" id="win-detail"></p>
+
+    <h3>Generate</h3>
+    <div class="row">
+      <button type="button" onclick="doSolve()" id="solve-btn">Generate the timetable</button>
+      <button class="ghost" type="button" onclick="doDiagnose()" id="diag-btn">
+        Why can it not be built?</button>
+    </div>
+    <div id="admin-msg"></div>`;
+  paintWindowDetail(win);
+}
+
+function paintWindowDetail(win) {
+  const outstanding = win.outstanding || [];
+  el("win-detail").innerHTML = outstanding.length
+    ? `${win.received || 0} of ${win.expected || 0} submitted. Still to answer: `
+      + outstanding.map(p => `<code>${esc(p)}</code>`).join(", ")
+    : `${win.received || 0} of ${win.expected || 0} submitted.`;
+}
+
+async function toggleWindow() {
+  const open = el("win-state").classList.contains("on");
+  busy("win-btn", true);
+  try {
+    const win = await api("/window", { method: "POST", body: { open: !open } });
+    el("win-state").textContent = win.open ? "open — staff may submit" : "closed";
+    el("win-state").classList.toggle("on", win.open);
+    el("win-btn").dataset.was = win.open ? "Close the window" : "Reopen the window";
+    paintWindowDetail(win);
+    clear("admin-msg");
+  } catch (err) {
+    note("admin-msg", "bad", esc(err.message));
+  } finally {
+    busy("win-btn", false);
+  }
+}
+
+async function doSolve() {
+  busy("solve-btn", true, "Solving…");
+  note("admin-msg", "warn",
+    '<span class="spin"></span>Graph colouring, then search, then annealing. ' +
+    'This runs as a background job, so the request returns immediately and the ' +
+    'page polls for it.');
+  try {
+    const started = await api("/solve", { method: "POST" });
+    const jobId = started.job_id;
+    let poll = null;
+    for (let n = 0; n < 120; n++) {
+      await new Promise(r => setTimeout(r, 500));
+      poll = await api(`/solve/${jobId}`);
+      if (["done", "failed", "error"].includes(poll.status)) break;
+    }
+    if (!poll || poll.status !== "done") {
+      note("admin-msg", "bad",
+        "The solve did not finish: " + esc((poll && (poll.error || poll.status)) || "timed out"));
+      return;
+    }
+    const violations = (poll.hard_violations || []).length;
+    note("admin-msg", violations ? "warn" : "good",
+      `<strong>${esc(poll.placed)} lessons placed, ${violations} hard violations</strong>
+       in ${esc(poll.seconds)}s.` +
+      ((poll.unplaced || []).length
+        ? ` ${(poll.unplaced || []).length} could not be placed — ask why below.`
+        : ""));
+    await showMine();
+  } catch (err) {
+    note("admin-msg", err.status === 409 ? "warn" : "bad", esc(err.message));
+  } finally {
+    busy("solve-btn", false);
+  }
+}
+
+async function doDiagnose() {
+  busy("diag-btn", true, "Checking…");
+  try {
+    const body = await api("/diagnose");
+    const bits = [];
+
+    if (body.status === "conflict" && body.core.length) {
+      bits.push(`<div class="note bad"><strong>These requests cannot all be met
+        at once.</strong><ul class="core">` +
+        body.core.map(c =>
+          `<li>${esc(c.description)} <span class="muted small">(${esc(c.id)})</span></li>`
+        ).join("") +
+        `</ul><span class="small">Dropping any single one makes the week possible,
+         so only one needs renegotiating — found in ${esc(body.oracle_calls)}
+         feasibility checks.</span></div>`);
+    } else {
+      bits.push(`<div class="note ${body.status === "structural" ? "warn" : "good"}">
+        ${esc(body.diagnosis)}</div>`);
+    }
+
+    if (body.model_used) {
+      bits.push(`<h3>In plain words</h3><p>${esc(body.diagnosis)}</p>`);
+      if (body.proposals.length) {
+        bits.push(`<h3>Suggested</h3><ul class="core">` +
+          body.proposals.map(p =>
+            `<li><code>${esc(p.constraint_id)}</code> — ${esc(p.rationale)}</li>`
+          ).join("") + `</ul><p class="small muted">Each suggestion was checked
+            against the extracted conflict; anything naming a request that is not
+            in it was discarded.</p>`);
+      }
+    } else if (body.status === "conflict") {
+      bits.push(`<p class="small muted">${esc(body.fallback_reason)}</p>`);
+    }
+
+    if ((body.invented_and_discarded || []).length) {
+      bits.push(`<div class="note warn"><strong>The model named
+        ${body.invented_and_discarded.length} request(s) that are not in the
+        conflict</strong>, so they were discarded rather than shown as advice:
+        ${body.invented_and_discarded.map(i => `<code>${esc(i)}</code>`).join(", ")}.
+        You are seeing the deterministic explanation instead.</div>`);
+    }
+
+    el("result-title").textContent = "Why the week is hard";
+    el("result-body").innerHTML = bits.join("");
+    show("result");
+    el("result").scrollIntoView({ behavior: "smooth", block: "start" });
+    clear("admin-msg");
+  } catch (err) {
+    note("admin-msg", "bad", esc(err.message));
+  } finally {
+    busy("diag-btn", false);
+  }
+}
+
+// ==========================================================================
+// a teacher's own availability
+// ==========================================================================
+async function showStaff() {
+  const win = await api("/window");
+  el("home-body").insertAdjacentHTML("beforeend", `
+    <h3>When you cannot teach</h3>
+    <p class="small muted" style="margin:0 0 10px">
+      Write it as you would say it. A language model turns the sentence into a
+      constraint; five deterministic checks then decide whether it can be
+      granted — including the one that refuses any name you did not type.
+    </p>
+    <div class="row">
+      <div style="flex:3 1 320px">
+        <label for="c-text">For example: I cannot teach on Friday afternoons</label>
+        <input id="c-text" placeholder="Rajesh Sharma cannot teach on Monday afternoons"
+          ${win.open ? "" : "disabled"}>
+      </div>
+      <button type="button" onclick="doConstraint()" id="c-btn"
+        ${win.open ? "" : "disabled"}>Submit</button>
+    </div>
+    ${win.open ? "" : '<p class="small muted">The window is closed, so nothing '
+      + 'more can be submitted.</p>'}
+    <div id="c-msg"></div>`);
+}
+
+async function doConstraint() {
+  const text = el("c-text").value.trim();
+  if (!text) { note("c-msg", "bad", "Write what you cannot do first."); return; }
+  busy("c-btn", true, "Checking…");
+  try {
+    const body = await api("/constraints", { method: "POST", body: { text } });
+    el("c-msg").innerHTML = (body.results || []).map(r => {
+      const cls = r.status === "ok" ? "good"
+        : r.status === "needs_confirmation" ? "warn" : "bad";
+      return `<div class="note ${cls}">${esc(r.message)}</div>`;
+    }).join("") || '<div class="note warn">Nothing was understood from that.</div>';
+    if ((body.results || []).some(r => r.status === "ok")) el("c-text").value = "";
+  } catch (err) {
+    note("c-msg", err.status === 503 ? "warn" : "bad", esc(err.message));
+  } finally {
+    busy("c-btn", false);
+  }
+}
+
+// ==========================================================================
+// timetables
+// ==========================================================================
+async function showMine() {
+  if (roles.includes("teacher") && !el("c-text")) { await showStaff(); }
+  try {
+    const body = await api("/timetable");
+    el("result-title").textContent = roles.includes("admin")
+      ? "Every " + vocab().group.toLowerCase() : "Your timetable";
+    el("result-body").innerHTML = rowsTable(body.rows || []);
+    show("result");
+  } catch (err) {
+    if (err.status === 404) {
+      el("result-title").textContent = "Your timetable";
+      el("result-body").innerHTML =
+        `<div class="note warn">${esc(err.message)}</div>`;
+      show("result");
+      return;
+    }
+    note("home-body", "bad", esc(err.message));
+  }
+}
+
+function rowsTable(rows) {
+  if (!rows.length) {
+    return `<div class="note warn">Nothing is scheduled for you yet. If you have
+      just joined, an administrator still has to assign your
+      ${esc(vocab().subjects.toLowerCase())}.</div>`;
+  }
+  // Field names read off a real response rather than assumed: a row carries
+  // `starts`, `when`, `subject`, `room`, `teacher` and `minutes`. My first
+  // version used `starts_at` and a `group` that does not exist, which would
+  // have rendered a table of blanks that looked like missing data.
+  const days = [...new Set(rows.map(r => r.day))];
+  const byDay = {};
+  for (const row of rows) { (byDay[row.day] ||= []).push(row); }
+
+  return `<p class="small muted">${rows.length} sessions. Filtered by your own
+    sign-in — there is no way to ask for anybody else's.</p>` +
+    days.map(day => {
+      const items = byDay[day].slice().sort((a, b) =>
+        String(a.starts).localeCompare(String(b.starts)));
+      return `<h3>${esc(day)}</h3><table><thead><tr>
+        <th>Starts</th><th>${esc(vocab().subject)}</th><th>Room</th>
+        <th>${esc(vocab().teacher)}</th><th class="num">Minutes</th></tr></thead><tbody>` +
+        items.map(r => `<tr>
+          <td>${esc(r.starts)} <span class="muted small">${esc(r.when)}</span></td>
+          <td><strong>${esc(r.subject)}</strong></td>
+          <td>${esc(r.room)}</td>
+          <td>${esc(r.teacher || "")}</td>
+          <td class="num">${esc(r.minutes)}</td></tr>`).join("") +
+        "</tbody></table>";
+    }).join("");
+}
+
+// ==========================================================================
+// start
+// ==========================================================================
+// A free instance spins down after fifteen idle minutes and takes 30-60 seconds
+// to answer its first request. Asking a visitor to press "try again" for a
+// minute is how a working deployment gets mistaken for a dead one, so the wait
+// is shown as progress and retried automatically. The page itself is served
+// from a host that never sleeps, which is the whole reason the two are split.
+async function wake({ attempts = 14, gap = 5000 } = {}) {
+  for (let n = 1; n <= attempts; n++) {
+    try {
+      return await api("/health", { auth: false });
+    } catch (err) {
+      if (n === attempts) throw err;
+      const waited = Math.round((n * gap) / 1000);
+      note("gate-msg", "warn",
+        '<span class="spin"></span><strong>Waking the server.</strong> ' +
+        "It sleeps after fifteen idle minutes on the free tier and takes up to a " +
+        "minute to start. " + waited + "s so far — nothing is wrong, and nothing " +
+        "needs clicking.");
+      await new Promise(r => setTimeout(r, gap));
+    }
+  }
+}
+
+(async function start() {
+  const host = API.replace(/^https?:\/\//, "");
+  el("server-note").textContent = "connecting to " + host + "…";
+  try {
+    const health = await wake();
+    clear("gate-msg");
+    el("server-note").innerHTML = health.model
+      ? "connected &middot; plain-English input available"
+      : "connected &middot; no language model configured, so forms only";
+  } catch (err) {
+    el("server-note").textContent = "";
+    note("gate-msg", "bad",
+      "<strong>The server did not answer.</strong> " + esc(err.message) +
+      ' <button class="ghost small" type="button" onclick="location.reload()" ' +
+      'style="margin-left:8px">Try again</button>');
+  }
+})();
+</script>
+</body>
+</html>
