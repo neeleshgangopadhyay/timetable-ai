@@ -1,0 +1,98 @@
+name: Pages
+
+# Builds the static page and publishes it to GitHub Pages. This is the link that
+# goes on a resume, so it is deliberately the half of the deployment that has no
+# moving parts: no server, no cold start, no database, nothing that can be asleep
+# when somebody opens it. The interactive half runs on Render and is linked from
+# the page; if that host is sleeping, the page is still correct and still loads.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time, and never cancel one midway: a half-finished deploy to
+# Pages is a live page in an unknown state, which is worse than a queued one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # NO pip install, and that is not an oversight. web/data.py reaches the
+      # solver, the schema and the conflict extractor, and every one of those
+      # imports only the standard library -- verified by blocking fastapi,
+      # uvicorn, httpx and pydantic in sys.meta_path and building the page
+      # anyway. Installing nothing is the strongest possible statement of that,
+      # and it means this job cannot break because a wheel moved.
+      - name: Build the page
+        run: python -m web.render
+
+      - name: Refuse to deploy a page that is not what it claims
+        # The generator already exits non-zero if the demo fails to solve, which
+        # is how two hard-feasibility bugs in annealing were caught. This adds the
+        # checks that only matter once the file exists: it was written, it is a
+        # whole document, and it fetches nothing. Deploying a page that silently
+        # lost its content is worse than deploying nothing, because nobody is
+        # watching the one reader who opens it.
+        run: |
+          python - <<'EOF'
+          import pathlib, re, sys
+          page = pathlib.Path("web/dist/index.html")
+          if not page.exists():
+              sys.exit("web/dist/index.html was never written")
+          html = page.read_text(encoding="utf-8")
+          # Prose in this template wraps across source lines, so a literal
+          # substring search for a sentence finds nothing even when the sentence
+          # is there -- that exact false positive is why these checks anchor on
+          # STRUCTURE (a class name, a tag) rather than wording wherever they can.
+          flat = " ".join(html.split())
+          problems = []
+          if len(html) < 10_000:
+              problems.append(f"suspiciously small: {len(html):,} bytes")
+          if not html.lstrip().startswith("<!DOCTYPE html>"):
+              problems.append("does not begin with a doctype")
+          if "</html>" not in html:
+              problems.append("truncated: no closing </html>")
+          if re.search(r'src=[\'"]https?://', html):
+              problems.append("loads a script or image over the network")
+          if 'class="grid"' not in html or "Mathematics" not in html:
+              problems.append("the timetable grid is empty")
+          if 'class="core"' not in html or "renegotiated" not in flat:
+              problems.append("the conflict explanation is missing")
+          if "quoted, not regenerated here" not in flat:
+              problems.append("the competition figures lost their provenance label")
+          if problems:
+              sys.exit("not deploying:\n  - " + "\n  - ".join(problems))
+          print(f"ok: {len(html):,} bytes, self-contained")
+          EOF
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        

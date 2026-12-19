@@ -130,10 +130,20 @@ def _commit() -> str:
         return "unknown"
 
 
-def solve_the_school() -> tuple:
-    """Run the real pipeline. If this fails, the page does not get built."""
+def solve_the_school(*, anneal_budget: float = 12.0) -> tuple:
+    """
+    Run the real pipeline. If this fails, the page does not get built.
+
+    The budget is a parameter so the test suite need not pay the production one.
+    Twelve seconds is right for a page built once per deploy and wrong for a
+    fixture -- the same reasoning that made the password hashing cost a
+    parameter, and for the same reason: a suite slow enough to avoid running is
+    a suite that stops catching things.
+    """
     instance = parse_institution(json.loads(json.dumps(SCHOOL)))
-    job = run_pipeline(instance, search_budget=10.0, anneal_budget=12.0, seed=0)
+    job = run_pipeline(
+        instance, search_budget=10.0, anneal_budget=anneal_budget, seed=0
+    )
     if job.status != "done":
         raise SystemExit(f"the demo instance did not solve: {job.error}")
     if job.hard_violations:
@@ -281,8 +291,8 @@ ITC = {
 }
 
 
-def build() -> Build:
-    instance, job = solve_the_school()
+def build(*, anneal_budget: float = 12.0) -> Build:
+    instance, job = solve_the_school(anneal_budget=anneal_budget)
     cost = soft_cost(instance, job.assignment)
     greedy = solve_dsatur(instance.problem)
 
