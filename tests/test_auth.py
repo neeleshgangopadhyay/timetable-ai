@@ -31,6 +31,7 @@ from api.auth import (  # noqa: E402
     verify_password,
 )
 
+TENANT = "TESTSCHOOL-0001"
 SECRET = "x" * MIN_SECRET_BYTES
 
 
@@ -87,7 +88,7 @@ def test_a_token_round_trips_with_its_full_role_set():
     each other, so the dean could be booked into a lecture and a meeting at
     once.
     """
-    token = issue_token("p2", "A. Nair", {"admin", "teacher"}, SECRET)
+    token = issue_token("p2", "A. Nair", {"admin", "teacher"}, SECRET, tenant=TENANT)
     principal = read_token(token, SECRET)
 
     assert principal.person_id == "p2"
@@ -100,20 +101,20 @@ def test_a_teacher_token_does_not_satisfy_an_admin_requirement():
     **THE CLAIM THE PHASE EXISTS TO MAKE.** The done-criterion in the plan is
     exactly this sentence: a teacher token cannot reach an admin route.
     """
-    teacher = read_token(issue_token("p1", "R. Sharma", {"teacher"}, SECRET), SECRET)
+    teacher = read_token(issue_token("p1", "R. Sharma", {"teacher"}, SECRET, tenant=TENANT), SECRET)
     assert teacher.has_role("teacher")
     assert not teacher.has_role("admin")
 
 
 def test_a_dual_role_token_satisfies_both_requirements():
-    dean = read_token(issue_token("p2", "A. Nair", {"admin", "teacher"}, SECRET), SECRET)
+    dean = read_token(issue_token("p2", "A. Nair", {"admin", "teacher"}, SECRET, tenant=TENANT), SECRET)
     assert dean.has_role("admin")
     assert dean.has_role("teacher")
     assert dean.has_role("admin", "teacher")
 
 
 def test_a_student_satisfies_neither():
-    student = read_token(issue_token("p3", "K. Das", {"student"}, SECRET), SECRET)
+    student = read_token(issue_token("p3", "K. Das", {"student"}, SECRET, tenant=TENANT), SECRET)
     assert not student.has_role("admin")
     assert not student.has_role("teacher")
 
@@ -121,7 +122,7 @@ def test_a_student_satisfies_neither():
 def test_a_lab_assistant_keeps_both_of_their_roles():
     """A student who is a lab assistant submits nothing but must be scheduled."""
     principal = read_token(
-        issue_token("p3", "K. Das", {"student", "lab_assistant"}, SECRET), SECRET
+        issue_token("p3", "K. Das", {"student", "lab_assistant"}, SECRET, tenant=TENANT), SECRET
     )
     assert principal.roles == frozenset({"student", "lab_assistant"})
 
@@ -132,7 +133,7 @@ def test_an_expired_token_is_refused():
     is a test nobody runs, and an expiry nobody tests is an expiry nobody has.
     """
     issued = time.time()
-    token = issue_token("p1", "R. Sharma", {"teacher"}, SECRET, ttl_seconds=60, now=issued)
+    token = issue_token("p1", "R. Sharma", {"teacher"}, SECRET, tenant=TENANT, ttl_seconds=60, now=issued)
 
     assert read_token(token, SECRET, now=issued + 30).person_id == "p1"
     with pytest.raises(AuthError):
@@ -140,7 +141,7 @@ def test_an_expired_token_is_refused():
 
 
 def test_a_token_signed_with_another_secret_is_refused():
-    token = issue_token("p1", "R. Sharma", {"admin"}, "y" * MIN_SECRET_BYTES)
+    token = issue_token("p1", "R. Sharma", {"admin"}, "y" * MIN_SECRET_BYTES, tenant=TENANT)
     with pytest.raises(AuthError):
         read_token(token, SECRET)
 
@@ -150,7 +151,7 @@ def test_a_tampered_token_is_refused():
     Flipping a character in the payload invalidates the signature. Without that
     check anyone could award themselves the admin role by editing base64.
     """
-    token = issue_token("p1", "R. Sharma", {"teacher"}, SECRET)
+    token = issue_token("p1", "R. Sharma", {"teacher"}, SECRET, tenant=TENANT)
     header, payload, signature = token.split(".")
     tampered = f"{header}.{payload[:-2] + 'AA'}.{signature}"
     with pytest.raises(AuthError):
@@ -173,9 +174,9 @@ def test_every_token_failure_gives_the_same_message():
     messages = set()
     for bad in (
         lambda: read_token("rubbish", SECRET),
-        lambda: read_token(issue_token("p", "n", {"x"}, "z" * 32), SECRET),
+        lambda: read_token(issue_token("p", "n", {"x"}, "z" * 32, tenant=TENANT), SECRET),
         lambda: read_token(
-            issue_token("p", "n", {"x"}, SECRET, ttl_seconds=1, now=issued),
+            issue_token("p", "n", {"x"}, SECRET, tenant=TENANT, ttl_seconds=1, now=issued),
             SECRET,
             now=issued + 10,
         ),
@@ -265,7 +266,7 @@ def test_an_authenticated_account_can_be_turned_into_a_token():
     account = store.authenticate("p2", "pw-for-the-demo")
 
     principal = read_token(
-        issue_token(account.person_id, account.name, account.roles, SECRET), SECRET
+        issue_token(account.person_id, account.name, account.roles, SECRET, tenant=TENANT), SECRET
     )
     assert principal.roles == account.roles
 
@@ -275,7 +276,7 @@ def test_principal_is_immutable():
     A frozen dataclass, so a route handler cannot award itself a role by
     mutating the object it was handed.
     """
-    principal = Principal("p1", "R. Sharma", frozenset({"teacher"}))
+    principal = Principal("p1", "R. Sharma", frozenset({"teacher"}), TENANT)
     with pytest.raises(Exception):
         principal.roles = frozenset({"admin"})       # type: ignore[misc]
 

@@ -891,3 +891,52 @@ def parse_institution(data: dict) -> InstitutionInstance:
         period_starts=layout.period_starts,
         constraints=constraints,
     )
+
+def add_person(
+    instance: InstitutionInstance,
+    person_id: str,
+    name: str,
+    roles,
+    *,
+    group_id: str | None = None,
+) -> InstitutionInstance:
+    """
+    Add somebody to an institution that already exists, for registration.
+
+    WHY THIS NEEDS NO REBUILD, which is the part that looks like a missing step.
+    A student is not a resource on any event; their COHORT is, and `events_for`
+    resolves a student's week through `group_id` rather than by finding their id
+    on a lecture. So a student becomes fully visible the moment they are in
+    `people` with a group, without touching the Problem, the atom grid or any
+    derived index.
+
+    A teacher added this way attaches to no events and correctly sees an empty
+    week until an admin assigns them activities. That is the honest state of
+    affairs, not a bug to paper over: how many sessions a subject gets, in which
+    class, for how long, is the admin's decision and cannot be inferred from a
+    teacher saying what they teach.
+
+    WHAT THIS DELIBERATELY DOES NOT DO: change any cohort's size. A class of 42
+    is a class of 42 whether three children have registered or all of them, and
+    room capacity must be costed against the real cohort. Quietly resizing a
+    group to the number of sign-ups would shrink the problem and make a too-small
+    room look adequate.
+
+    Mutates in place and returns the same instance, because every caller holds a
+    long-lived tenant rather than threading a new value through.
+    """
+    if person_id in instance.people:
+        raise SchemaError(f"{person_id!r} is already a member of {instance.name}")
+    if group_id is not None and group_id not in instance.groups:
+        raise SchemaError(
+            f"{instance.name} has no group {group_id!r}; "
+            f"it has {sorted(instance.groups)}"
+        )
+
+    instance.people[person_id] = Person(
+        id=person_id,
+        name=name,
+        roles=frozenset(roles),
+        group_id=group_id,
+    )
+    return instance

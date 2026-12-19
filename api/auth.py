@@ -148,11 +148,20 @@ def verify_password(password: str, stored: str) -> bool:
 
 @dataclass(frozen=True)
 class Principal:
-    """Who the caller is, as proven by their token."""
+    """
+    Who the caller is, as proven by their token.
+
+    `tenant` is the institution they belong to, and it is carried IN THE SIGNED
+    TOKEN rather than taken from a request field. That is the whole security
+    boundary of a multi-institution server: if the code arrived as a parameter,
+    a teacher at one school could pass another school's code and read a week
+    they have no business seeing. Signed, it cannot be changed by the caller.
+    """
 
     person_id: str
     name: str
     roles: frozenset[str]
+    tenant: str
 
     def has_role(self, *roles: str) -> bool:
         return bool(self.roles & set(roles))
@@ -164,20 +173,31 @@ def issue_token(
     roles: frozenset[str] | set[str],
     secret: str,
     *,
+    tenant: str,
     ttl_seconds: int = TOKEN_TTL_SECONDS,
     now: float | None = None,
 ) -> str:
     """
-    Mint a token carrying the person's id, display name and FULL role set.
+    Mint a token carrying the person's id, display name, FULL role set and
+    institution.
+
+    `tenant` is a REQUIRED keyword with no default on purpose. A default would
+    mean every forgotten call site silently minted a token for some fallback
+    institution, and this project has already shipped five bugs where a missing
+    adapter returned a plausible wrong answer instead of failing. Here the wrong
+    answer would be cross-institution data access, so it fails loudly instead.
 
     `now` is injectable so expiry can be tested without sleeping — a test that
     waits eight hours is a test nobody runs.
     """
+    if not tenant:
+        raise ValueError("a token must name the institution it is for")
     issued = int(now if now is not None else time.time())
     payload = {
         "sub": person_id,
         "name": name,
         "roles": sorted(roles),
+        "tenant": tenant,
         "iat": issued,
         "exp": issued + ttl_seconds,
     }
@@ -198,7 +218,7 @@ def read_token(token: str, secret: str, *, now: float | None = None) -> Principa
             token,
             secret,
             algorithms=[ALGORITHM],
-            options={"require": ["sub", "exp"]},
+            options={"require": ["sub", "exp", "tenant"]},
             **({} if now is None else {"leeway": 0}),
         )
     except jwt.InvalidTokenError as exc:
@@ -213,10 +233,15 @@ def read_token(token: str, secret: str, *, now: float | None = None) -> Principa
     if not isinstance(roles, list):
         raise AuthError("sign in again")
 
+    tenant = payload.get("tenant")
+    if not isinstance(tenant, str) or not tenant:
+        raise AuthError("sign in again")
+
     return Principal(
         person_id=str(payload["sub"]),
         name=str(payload.get("name", payload["sub"])),
         roles=frozenset(str(r) for r in roles),
+        tenant=tenant,
     )
 
 

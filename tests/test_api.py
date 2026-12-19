@@ -82,7 +82,21 @@ def reply(constraints: list[dict]) -> str:
 TEST_ITERATIONS = 1_000
 
 
+# Only characters the join-code alphabet allows: no vowels, and none of 0/O/1/I/L.
+# A code that cannot exist in production is a fixture that tests nothing real.
+CODE = "TSTBCD"
+
+
 def build(client_reply: str | None = None, **overrides) -> TestClient:
+    """
+    One institution, pre-registered, with six accounts.
+
+    Since Phase 11 the institution lives in a registry rather than on AppState,
+    so the overrides a test passes (`window_open=False` and the like) belong to
+    the TENANT. They are applied there, and an unknown name raises rather than
+    being silently set on an object nobody reads -- the quiet failure that would
+    otherwise make a test pass while asserting nothing.
+    """
     users = UserStore(iterations=TEST_ITERATIONS)
     users.add("t1", "Rajesh Sharma", {"teacher"}, PASSWORD)
     users.add("t2", "Kavita Sharma", {"teacher"}, PASSWORD)
@@ -92,19 +106,26 @@ def build(client_reply: str | None = None, **overrides) -> TestClient:
     users.add("s3", "Unplaced Child", {"student"}, PASSWORD)
 
     state = AppState(
-        institution=parse_institution(json.loads(json.dumps(SCHOOL))),
-        users=users,
         secret=SECRET,
         client=FakeChatClient([client_reply]) if client_reply else None,
+        password_iterations=TEST_ITERATIONS,
+    )
+    tenant = state.registry.create(
+        parse_institution(json.loads(json.dumps(SCHOOL))), users, code=CODE
     )
     for key, value in overrides.items():
-        setattr(state, key, value)
+        if not hasattr(tenant, key):
+            raise AttributeError(
+                f"a Tenant has no {key!r}; the fixture would have set it silently"
+            )
+        setattr(tenant, key, value)
     return TestClient(create_app(state))
 
 
 def token(client: TestClient, person_id: str) -> dict:
     response = client.post(
-        "/auth/login", json={"person_id": person_id, "password": PASSWORD}
+        "/auth/login",
+        json={"code": CODE, "person_id": person_id, "password": PASSWORD},
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -116,7 +137,7 @@ def token(client: TestClient, person_id: str) -> dict:
 def test_a_correct_login_returns_a_token_and_the_full_role_set():
     client = build()
     body = client.post(
-        "/auth/login", json={"person_id": "dean", "password": PASSWORD}
+        "/auth/login", json={"code": CODE, "person_id": "dean", "password": PASSWORD}
     ).json()
     assert body["roles"] == ["admin", "teacher"]
     assert body["token_type"] == "bearer"
@@ -124,8 +145,8 @@ def test_a_correct_login_returns_a_token_and_the_full_role_set():
 
 def test_a_wrong_password_and_an_unknown_person_look_identical():
     client = build()
-    wrong = client.post("/auth/login", json={"person_id": "t1", "password": "nope"})
-    missing = client.post("/auth/login", json={"person_id": "nobody", "password": "nope"})
+    wrong = client.post("/auth/login", json={"code": CODE, "person_id": "t1", "password": "nope"})
+    missing = client.post("/auth/login", json={"code": CODE, "person_id": "nobody", "password": "nope"})
 
     assert wrong.status_code == missing.status_code == 401
     assert wrong.json()["detail"] == missing.json()["detail"]

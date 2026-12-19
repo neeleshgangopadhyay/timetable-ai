@@ -1,0 +1,145 @@
+{
+  "name": "Anita Nair",
+  "password": "rosewood-2026",
+  "title": "principal",
+  "teaches": true,
+  "institution": {
+    "institution": {
+      "name": "Rosewood Secondary School",
+      "type": "school"
+    },
+    "grid": {
+      "day_start": "08:30",
+      "period_minutes": 40,
+      "days": [
+        {
+          "name": "Mon",
+          "periods": 7
+        },
+        {
+          "name": "Tue",
+          "periods": 7
+        },
+        {
+          "name": "Wed",
+          "periods": 7
+        },
+        {
+          "name": "Thu",
+          "periods": 7
+        },
+        {
+          "name": "Fri",
+          "periods": 7
+        }
+      ],
+      "breaks": [
+        {
+          "after_period": 2,
+          "minutes": 20,
+          "name": "Short break"
+        },
+        {
+          "after_period": 4,
+          "minutes": 40,
+          "name": "Lunch"
+        }
+      ]
+    },
+    "people": [
+      {
+        "id": "t_sharma",
+        "name": "Rajesh Sharma",
+        "roles": [
+          "teacher"
+        ]
+      },
+      {
+        "id": "t_iyer",
+        "name": "Meera Iyer",
+        "roles": [
+          "teacher"
+        ]
+      }
+    ],
+    "rooms": [
+      {
+        "id": "r9a",
+        "name": "Room 9A",
+        "kind": "classroom",
+        "capacity": 45
+      },
+      {
+        "id": "r10a",
+        "name": "Room 10A",
+        "kind": "classroom",
+        "capacity": 45
+      },
+      {
+        "id": "lab",
+        "name": "Science Lab",
+        "kind": "lab",
+        "capacity": 30
+      }
+    ],
+    "groups": [
+      {
+        "id": "g9",
+        "name": "Class 9A",
+        "size": 42
+      },
+      {
+        "id": "g10",
+        "name": "Class 10A",
+        "size": 38
+      }
+    ],
+    "activities": [
+      {
+        "id": "m9",
+        "subject": "Mathematics",
+        "teacher": "t_sharma",
+        "group": "g9",
+        "sessions": 6,
+        "duration_periods": 1,
+        "min_days": 4
+      },
+      {
+        "id": "e9",
+        "subject": "English",
+        "teacher": "t_iyer",
+        "group": "g9",
+        "sessions": 4,
+        "duration_periods": 1,
+        "min_days": 3
+      },
+      {
+        "id": "s9",
+        "subject": "Science practical",
+        "teacher": "t_iyer",
+        "group": "g9",
+        "sessions": 2,
+        "duration_periods": 2,
+        "room_kind": "lab"
+      },
+      {
+        "id": "m10",
+        "subject": "Mathematics",
+        "teacher": "t_sharma",
+        "group": "g10",
+        "sessions": 6,
+        "duration_periods": 1,
+        "min_days": 4
+      },
+      {
+        "id": "e10",
+        "subject": "English",
+        "teacher": "t_iyer",
+        "group": "g10",
+        "sessions": 4,
+        "duration_periods": 1,
+        "min_days": 3
+      }
+    ]
+  }
+}
