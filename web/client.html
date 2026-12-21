@@ -281,11 +281,19 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
 // Same origin by default, so the page works unchanged whether it is served by
 // uvicorn in development or from a static host pointed at a deployed API. The
 // override exists because GitHub Pages and Render are different origins.
+// Substituted at build time by web/build.py --api, because a hardcoded host is
+// a silent breakage waiting for the day Render appends a suffix to a taken
+// service name. The page served BY the API never needs it -- that is
+// same-origin -- so this only matters for the copy on a static host.
+const API_FROM_BUILD = "__API_BASE__";
+
 const API = (function () {
   const override = new URLSearchParams(location.search).get("api");
   if (override) return override.replace(/\/$/, "");
-  if (location.hostname.endsWith("github.io")) {
-    return "https://timetable-ai.onrender.com";
+  // An unsubstituted placeholder means the page was built without --api, so
+  // fall through to same-origin rather than fetching a literal underscore.
+  if (API_FROM_BUILD && !API_FROM_BUILD.startsWith("__")) {
+    return API_FROM_BUILD.replace(/\/$/, "");
   }
   return location.origin;
 })();

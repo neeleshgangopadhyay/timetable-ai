@@ -43,7 +43,11 @@ jobs:
         run: python -m pytest -q
 
       - name: Build the site
-        run: python -m web.build
+        # --api is REQUIRED here and nowhere else. The page Render serves is
+        # same-origin and calls itself; this copy is on github.io and must be
+        # told where the API lives, or it would call github.io for /health and
+        # fail with nothing in any log to explain it.
+        run: python -m web.build --api "${{ vars.API_BASE_URL || 'https://timetable-ai.onrender.com' }}"
 
       - name: Check the build before deploying it
         run: |
@@ -81,14 +85,26 @@ jobs:
           if (dist / "engine.json").exists():
               problems.append("web/dist/engine.json still exists and would be served")
 
-          # --- 2. no credential may ever ship in the page -----------------
+          # --- 2. the API base must have been substituted -----------------
+          # A page deployed with the placeholder still in it would silently call
+          # github.io for every route. It looks deployed, it looks fine, and
+          # nothing works -- the exact failure a pre-deploy check exists for.
+          if "__API_BASE__" in app:
+              problems.append(
+                  "index.html still contains the __API_BASE__ placeholder; it was "
+                  "built without --api and would call github.io for its API"
+              )
+          if "onrender.com" not in app and "localhost" not in app:
+              problems.append("index.html names no API host at all")
+
+          # --- 3. no credential may ever ship in the page -----------------
           # Anchored prefixes only: a bare "sk-" matches "risk-free" and would
           # fail the build on its own prose.
           for leak in ("gsk_", "sk-ant-", "sk-proj-", "LLM_API_KEY="):
               if leak in app:
                   problems.append(f"index.html may contain a credential ({leak})")
 
-          # --- 3. results.html must carry real figures --------------------
+          # --- 4. results.html must carry real figures --------------------
           results = (dist / "results.html").read_text(encoding="utf-8")
           flat = re.sub(r"\s+", " ", results)
           for needle, what in [
