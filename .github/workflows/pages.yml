@@ -47,7 +47,12 @@ jobs:
         # same-origin and calls itself; this copy is on github.io and must be
         # told where the API lives, or it would call github.io for /health and
         # fail with nothing in any log to explain it.
-        run: python -m web.build --api "${{ vars.API_BASE_URL || 'https://timetable-ai.onrender.com' }}"
+        #
+        # The host carries a suffix because Render had already taken the plain
+        # name: this is the exact breakage the --api argument was added for on
+        # 2026-12-19, and it arrived two days later. Override it without a code
+        # change by setting an API_BASE_URL repository variable.
+        run: python -m web.build --api "${{ vars.API_BASE_URL || 'https://timetable-ai-hk2l.onrender.com' }}"
 
       - name: Check the build before deploying it
         run: |
