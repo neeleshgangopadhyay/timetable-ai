@@ -153,22 +153,29 @@ table.week thead th{background:var(--tint-deep);padding:9px 8px;text-align:cente
   font-size:.76rem;letter-spacing:.05em;color:var(--ink);font-weight:600;
   border-bottom:2px solid var(--grid-frame);text-transform:uppercase}
 table.week thead th:first-child{background:var(--tint-deep)}
-table.week tbody th{background:var(--tint);padding:8px 9px;text-align:right;
+table.week tbody th{background:var(--tint);padding:8px 9px;text-align:center;
   white-space:nowrap;font-weight:600;color:var(--ink);width:98px;
   border-right:2px solid var(--grid-frame);text-transform:none;letter-spacing:0;
   font-size:.78rem}
 table.week tbody th .pn{display:block;font-size:.69rem;font-weight:400;
   color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-top:1px}
+table.week td{text-align:center}
 table.week td.free{background:repeating-linear-gradient(45deg,#fff,#fff 6px,
   #f2f7fb 6px,#f2f7fb 12px)}
 table.week td.closed{background:#e4eaf0}
-.cell{padding:8px 9px;min-height:54px;border-left:3px solid var(--accent)}
-.cell .sub{font-weight:600;display:block;line-height:1.25;color:var(--ink)}
+/* Centred throughout. With a one-line subject and two short lines of detail,
+   centring keeps each cell's block of text on the column's own axis, so a day
+   reads as one column rather than as ragged left edges. The accent bar stays on
+   the left to mark a booked slot at a glance. */
+.cell{padding:8px 9px;min-height:54px;border-left:3px solid var(--accent);
+  text-align:center}
+.cell .sub{font-weight:600;display:block;line-height:1.25;color:var(--ink);
+  text-align:center}
 .cell .meta{color:var(--muted);font-size:.72rem;display:block;margin-top:3px;
-  line-height:1.4}
+  line-height:1.4;text-align:center}
 tr.brk th,tr.brk td{background:var(--rest);
   border-top:1px solid var(--rest-line);border-bottom:1px solid var(--rest-line)}
-tr.brk th{color:var(--rest-ink);font-weight:600}
+tr.brk th{color:var(--rest-ink);font-weight:600;text-align:center}
 tr.brk td{padding:6px 8px;text-align:center;color:var(--rest-ink);
   font-size:.73rem;letter-spacing:.1em;font-weight:700}
 .legend{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font-size:.78rem;
