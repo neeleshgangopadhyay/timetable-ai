@@ -428,6 +428,63 @@ def parse_institution_text(text: str) -> InstitutionInstance:
     return parse_institution(json.loads(text))
 
 
+
+def resolve_day_name(day_name: str, day_index: dict[str, int]) -> int | None:
+    """
+    A day name resolved to its index, forgiving the abbreviation a human uses.
+
+    Returns None when it cannot be resolved; the caller decides how to complain,
+    because a schema error and a rejected constraint read very differently.
+
+    WHY THIS IS NOT PROMPT WORK. The parse prompt already lists an institution's
+    exact day names and says to use only those. A model asked about "Friday
+    afternoons" wrote "Friday" anyway, copying the word out of the teacher's own
+    sentence, and a strict lookup then told them Friday is not one of Mon, Tue,
+    Wed, Thu, Fri. True, and useless. A prompt instruction is a request; a
+    deterministic match is a guarantee.
+
+    IT STILL REFUSES WHAT IT CANNOT RESOLVE. Exact first, then
+    case-insensitive, then by prefix in either direction -- and a prefix fitting
+    more than one day returns None rather than a guess. In a week with Saturday
+    and Sunday, "S" names neither, and quietly choosing one would block the
+    wrong day of somebody's week.
+
+    ONE implementation, used by both the schema reader and the English parser.
+    The same rule written twice is how the period-versus-atom adjacency bug
+    reached two modules before anyone noticed.
+    """
+    if day_name in day_index:
+        return day_index[day_name]
+
+    wanted = str(day_name).strip().lower()
+    if not wanted:
+        return None
+
+    exact = [name for name in day_index if name.lower() == wanted]
+    if len(exact) == 1:
+        return day_index[exact[0]]
+
+    # "Friday" against "Fri", and "Fri" against "Friday": a week may be written
+    # either way round, so neither side is assumed to be the longer one.
+    prefix = [
+        name for name in day_index
+        if name.lower().startswith(wanted) or wanted.startswith(name.lower())
+    ]
+    if len(prefix) == 1:
+        return day_index[prefix[0]]
+    return None
+
+
+def day_candidates(day_name: str, day_index: dict[str, int]) -> list[str]:
+    """Which days a name could have meant, for an error worth reading."""
+    wanted = str(day_name).strip().lower()
+    if not wanted:
+        return []
+    return sorted(
+        name for name in day_index
+        if name.lower().startswith(wanted) or wanted.startswith(name.lower())
+    )
+
 def _require(data: dict, key: str, where: str):
     if key not in data:
         raise SchemaError(f"{where} is missing required field '{key}'")
@@ -690,12 +747,16 @@ def parse_institution(data: dict) -> InstitutionInstance:
             raise SchemaError(f"duplicate fixed block id '{block_id}'")
 
         day_name = str(_require(raw, "day", f"fixed block {block_id}"))
-        if day_name not in day_index:
+        resolved = resolve_day_name(day_name, day_index)
+        if resolved is None:
+            clashes = day_candidates(day_name, day_index)
             raise SchemaError(
-                f"fixed block '{block_id}' is on day '{day_name}', "
-                f"which is not one of {sorted(day_index)}"
+                f"fixed block '{block_id}' is on day '{day_name}', which "
+                + (f"could mean {' or '.join(clashes)}; name it exactly"
+                   if len(clashes) > 1 else
+                   f"is not one of {sorted(day_index)}")
             )
-        day = day_index[day_name]
+        day = resolved
 
         if "periods" in raw:
             periods = sorted(int(p) for p in raw["periods"])
@@ -788,12 +849,16 @@ def parse_institution(data: dict) -> InstitutionInstance:
 
         forbidden: set[int] = set()
         for day_name in raw.get("days", []):
-            if str(day_name) not in day_index:
+            resolved = resolve_day_name(str(day_name), day_index)
+            if resolved is None:
+                clashes = day_candidates(str(day_name), day_index)
                 raise SchemaError(
-                    f"constraint '{constraint_id}' names day '{day_name}', "
-                    f"which is not one of {sorted(day_index)}"
+                    f"constraint '{constraint_id}' names day '{day_name}', which "
+                    + (f"could mean {' or '.join(clashes)}; name it exactly"
+                       if len(clashes) > 1 else
+                       f"is not one of {sorted(day_index)}")
                 )
-            forbidden.update(grid.day_atoms(day_index[str(day_name)]))
+            forbidden.update(grid.day_atoms(resolved))
         for period in raw.get("periods", []):
             for day in range(grid.days):
                 starts = layout.period_starts[day]

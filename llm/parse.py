@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from core.constraints import RelaxableConstraint
 from core.intervals import coalesce_constraints, describe_atoms
 from core.resolve import Resolution, normalise, resolve_person, tokens
-from core.schema import InstitutionInstance
+from core.schema import InstitutionInstance, day_candidates, resolve_day_name
 from llm.client import ChatClient, ChatReply, LlmError
 from solver.mus import FeasibilityOracle, quickxplain
 
@@ -279,6 +279,7 @@ def _appears_verbatim(name: str, text: str) -> bool:
     return bool(needles) and all(n in haystack for n in needles)
 
 
+
 def _atoms_for(
     draft: Draft, instance: InstitutionInstance
 ) -> tuple[frozenset[int], list[str]]:
@@ -299,10 +300,14 @@ def _atoms_for(
         return frozenset(), problems
 
     for day_name in draft.days:
-        index = day_index.get(day_name)
+        index = resolve_day_name(day_name, day_index)
         if index is None:
+            clashes = day_candidates(day_name, day_index)
             problems.append(
-                f"'{day_name}' is not one of {', '.join(sorted(day_index))}"
+                f"{day_name!r} could mean {' or '.join(clashes)}; name the day exactly"
+                if len(clashes) > 1 else
+                f"{day_name!r} is not a day here. This week runs "
+                f"{', '.join(sorted(day_index, key=day_index.get))}"
             )
             continue
 
