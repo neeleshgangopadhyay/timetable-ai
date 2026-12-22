@@ -588,7 +588,23 @@ def create_app(state: AppState) -> FastAPI:
         return {
             "name": inst.name,
             "kind": inst.kind,
-            "days": [{"name": d.name, "periods": d.periods} for d in inst.days],
+            "days": [
+                {
+                    "name": d.name,
+                    "periods": d.periods,
+                    # The clock time each period starts at, so a timetable can be
+                    # drawn as a GRID. Without these a page can only label the
+                    # rows it has lessons for, and an empty period -- which is
+                    # most of a week -- has no time to show. Derived from the
+                    # same period_starts the constraint descriptions use, so a
+                    # free slot and a booked one are labelled identically.
+                    "starts": [
+                        inst.problem.grid.clock_time(atom)
+                        for atom in inst.period_starts[index]
+                    ],
+                }
+                for index, d in enumerate(inst.days)
+            ],
             "breaks": [
                 {"after_period": b.after_period, "minutes": b.minutes, "name": b.name}
                 for b in inst.breaks

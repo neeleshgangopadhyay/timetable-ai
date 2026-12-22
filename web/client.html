@@ -78,6 +78,67 @@ ul.core li{margin:4px 0}
 footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);
   color:var(--muted);font-size:.84rem}
 a{color:var(--accent)}
+
+/* ---- the landing ---- */
+.hero{text-align:center;padding:38px 0 6px}
+.hero h1{font-size:2rem;margin:0 0 8px}
+.hero p{max-width:50ch;margin:0 auto;color:var(--muted)}
+.gate-q{text-align:center;font-size:1.05rem;font-weight:600;margin:30px 0 4px}
+.gate-hint{text-align:center;color:var(--muted);font-size:.88rem;margin:0 0 18px}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));
+  gap:14px;max-width:760px;margin:0 auto}
+.roles button{display:flex;flex-direction:column;text-align:center;align-items:center;
+  padding:22px 18px;height:100%;background:var(--card);color:var(--ink);
+  border:1px solid var(--line);border-radius:12px;transition:border-color .12s,transform .12s}
+.roles button:hover{border-color:var(--ink);transform:translateY(-1px)}
+.roles .ico{font-size:1.5rem;line-height:1;margin-bottom:9px}
+.roles strong{display:block;font-size:1.02rem;margin-bottom:5px}
+.roles span.what{display:block;font-size:.85rem;color:var(--muted);font-weight:400;
+  line-height:1.5}
+.or{text-align:center;margin:26px auto 0;max-width:760px;padding-top:20px;
+  border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+.or button{margin-left:6px}
+
+/* ---- step headers ---- */
+.step{display:flex;align-items:baseline;gap:9px;margin:0 0 4px}
+.step .n{flex:0 0 auto;width:23px;height:23px;border-radius:50%;background:var(--ink);
+  color:#fff;font-size:.78rem;display:grid;place-items:center;font-weight:600}
+.step h2{margin:0}
+.lede{color:var(--muted);font-size:.9rem;margin:0 0 18px;max-width:62ch}
+
+/* ---- the timetable grid ---- */
+table.week{border-collapse:separate;border-spacing:0;width:100%;min-width:620px;
+  font-size:.79rem;table-layout:fixed}
+table.week th,table.week td{border-right:1px solid var(--line);
+  border-bottom:1px solid var(--line);padding:0;vertical-align:top}
+table.week thead th{background:#f0f1f2;border-top:1px solid var(--line);
+  padding:7px 8px;text-align:center;font-size:.76rem;letter-spacing:.04em}
+table.week thead th:first-child,table.week tbody th{border-left:1px solid var(--line)}
+table.week tbody th{background:#fafbfb;padding:7px 8px;text-align:right;
+  white-space:nowrap;font-weight:500;color:var(--muted);width:96px}
+table.week tbody th .pn{display:block;font-size:.7rem;opacity:.75}
+table.week td.free{background:repeating-linear-gradient(45deg,transparent,
+  transparent 5px,#fafafa 5px,#fafafa 10px)}
+table.week td.closed{background:#f2f2f0}
+.cell{padding:7px 8px;min-height:50px}
+.cell .sub{font-weight:600;display:block;line-height:1.25}
+.cell .meta{color:var(--muted);font-size:.72rem;display:block;margin-top:2px;
+  line-height:1.35}
+tr.brk th,tr.brk td{background:#faf7ef;border-bottom:1px solid var(--line)}
+tr.brk td{padding:4px 8px;text-align:center;color:var(--warn);font-size:.74rem;
+  letter-spacing:.05em}
+.legend{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font-size:.78rem;
+  color:var(--muted);align-items:center}
+.legend i{display:inline-block;width:13px;height:13px;border:1px solid var(--line);
+  margin-right:5px;vertical-align:-2px}
+.legend i.free{background:repeating-linear-gradient(45deg,transparent,transparent 4px,
+  #e8e8e8 4px,#e8e8e8 8px)}
+.legend i.closed{background:#f2f2f0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;
+  margin:0 0 16px}
+.stat{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--card)}
+.stat b{display:block;font-size:1.3rem;line-height:1.15;font-variant-numeric:tabular-nums}
+.stat span{display:block;font-size:.76rem;color:var(--muted);margin-top:1px}
 code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
 .code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.15rem;
   letter-spacing:.12em;font-weight:600}
@@ -86,47 +147,77 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
 <body>
 <div class="wrap">
 
-<header>
+<header id="masthead" class="hidden">
   <h1>Timetable AI</h1>
   <span class="muted small" id="server-note"></span>
 </header>
 
 <!-- ============================ THE ROLE GATE ============================ -->
-<section id="gate" class="card">
-  <h2>Who are you?</h2>
-  <p class="small muted" style="margin:0 0 14px">
-    Everyone sees a different timetable, and the difference is enforced by the
-    server rather than by hiding buttons.
-  </p>
+<section id="gate">
+  <div class="hero">
+    <h1>Timetable AI</h1>
+    <p>Build a timetable for a school, college or kindergarten. Staff say when
+    they cannot teach, in their own words. When no timetable can exist, it names
+    the requests that collide.</p>
+    <p class="small muted" style="margin-top:10px" id="server-note-hero"></p>
+  </div>
+
+  <p class="gate-q">Who are you?</p>
+  <p class="gate-hint">Everyone sees a different timetable, and the difference is
+    enforced by the server &mdash; not by hiding buttons.</p>
+
   <div class="roles">
     <button type="button" onclick="go('admin')">
+      <span class="ico" aria-hidden="true">&#9673;</span>
       <strong>Administrator</strong>
-      <span>Principal, dean, student welfare or registrar. Set the institution
-      up, collect availability, and generate the timetable.</span>
+      <span class="what">Principal, dean, student welfare or registrar.
+      Set your institution up, collect availability, generate the timetable.</span>
     </button>
     <button type="button" onclick="go('teacher')">
+      <span class="ico" aria-hidden="true">&#9998;</span>
       <strong>Teacher</strong>
-      <span>Say when you cannot teach, in your own words, and see your week once
-      it is built.</span>
+      <span class="what">Say when you cannot teach, and see your own week once
+      it has been built.</span>
     </button>
     <button type="button" onclick="go('student')">
+      <span class="ico" aria-hidden="true">&#9776;</span>
       <strong>Student</strong>
-      <span>See your own class's timetable. Read-only.</span>
+      <span class="what">See your own class&rsquo;s timetable. Read-only.</span>
     </button>
   </div>
-  <div id="gate-msg"></div>
+
+  <p class="or">Already have an account?
+    <button class="ghost small" type="button" onclick="go('signin')">Sign in</button>
+  </p>
+  <div id="gate-msg" style="max-width:760px;margin:0 auto"></div>
+</section>
+
+<!-- ======================= SIGN IN (any role) ============================ -->
+<section id="signin" class="card hidden">
+  <p class="crumb"><a onclick="go(null)">&larr; back</a></p>
+  <div class="step"><span class="n">&#8594;</span><h2>Sign in</h2></div>
+  <p class="lede">Your join code came from whoever set the institution up. Your
+    sign-in id was shown when you created your account &mdash; it looks like
+    <code>t_1</code> or <code>p_anita_nair</code>.</p>
+  <div class="row">
+    <div style="flex:1 1 140px"><label for="si-code">Join code</label>
+      <input id="si-code" placeholder="R3SFFX" style="text-transform:uppercase"></div>
+    <div style="flex:2 1 170px"><label for="si-id">Sign-in id</label>
+      <input id="si-id" placeholder="t_1"></div>
+    <div style="flex:1 1 150px"><label for="si-pw">Password</label>
+      <input id="si-pw" type="password"></div>
+    <button type="button" onclick="doLogin('si')">Sign in</button>
+  </div>
+  <div id="si-msg"></div>
 </section>
 
 <!-- ============================ ADMIN: SIGN UP =========================== -->
 <section id="admin-auth" class="card hidden">
   <p class="crumb"><a onclick="go(null)">&larr; not an administrator?</a></p>
-  <h2>Administrator</h2>
-  <div class="tabs">
-    <button class="ghost small on" type="button" data-pane="admin-new"
-            onclick="pane('admin-new')">Set up a new institution</button>
-    <button class="ghost small" type="button" data-pane="admin-in"
-            onclick="pane('admin-in')">Sign in</button>
-  </div>
+  <div class="step"><span class="n">1</span><h2>Set up your institution</h2></div>
+  <p class="lede">This creates the institution and your own account together, and
+    gives you a join code to hand to staff and students. Nothing exists until you
+    have checked a draft on the next screen.</p>
 
   <div id="admin-new">
     <div class="row">
@@ -151,7 +242,7 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
       other, so you could be booked into a lesson and a meeting at the same time.
     </p>
 
-    <h3>What kind of institution?</h3>
+    <h3>What kind of institution is it?</h3>
     <div class="tabs" id="kinds"></div>
 
     <h3>Describe it</h3>
@@ -168,18 +259,6 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
     <div id="draft-msg"></div>
   </div>
 
-  <div id="admin-in" class="hidden">
-    <div class="row">
-      <div style="flex:1 1 150px"><label for="ai-code">Join code</label>
-        <input id="ai-code" placeholder="X6KFCT" style="text-transform:uppercase"></div>
-      <div style="flex:2 1 170px"><label for="ai-id">Your sign-in id</label>
-        <input id="ai-id" placeholder="p_anita_nair"></div>
-      <div style="flex:1 1 150px"><label for="ai-pw">Password</label>
-        <input id="ai-pw" type="password"></div>
-      <button type="button" onclick="doLogin('ai')">Sign in</button>
-    </div>
-    <div id="ai-msg"></div>
-  </div>
 
   <div id="admin-form" class="hidden">
     <p class="small muted">The form is on the way. For now, describe the
@@ -191,7 +270,10 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
 <!-- ======================= ADMIN: REVIEW THE DRAFT ======================= -->
 <section id="review" class="card hidden">
   <p class="crumb"><a onclick="pane('admin-new')">&larr; rewrite the description</a></p>
-  <h2>Check this before it exists</h2>
+  <div class="step"><span class="n">2</span><h2>Check this before it exists</h2></div>
+  <p class="lede">A language model drafted this from your description. It has
+    created nothing &mdash; read it, fix anything wrong, and only then create it.
+    Anything it filled in that you did not say is listed first.</p>
   <div id="review-body"></div>
   <div class="row" style="margin-top:18px">
     <button type="button" onclick="createFromDraft()" id="create-btn">
@@ -204,14 +286,8 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
 <!-- ===================== TEACHER / STUDENT: SIGN UP ====================== -->
 <section id="join" class="card hidden">
   <p class="crumb"><a onclick="go(null)">&larr; not a <span id="join-what">teacher</span>?</a></p>
-  <h2 id="join-title">Teacher</h2>
-  <p class="small muted" style="margin:0 0 14px" id="join-blurb"></p>
-  <div class="tabs">
-    <button class="ghost small on" type="button" data-pane="join-new"
-            onclick="pane('join-new')">First time here</button>
-    <button class="ghost small" type="button" data-pane="join-in"
-            onclick="pane('join-in')">Sign in</button>
-  </div>
+  <div class="step"><span class="n">&#43;</span><h2 id="join-title">Teacher</h2></div>
+  <p class="lede" id="join-blurb"></p>
 
   <div id="join-new">
     <div class="row">
@@ -230,18 +306,6 @@ code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
     <div id="join-msg"></div>
   </div>
 
-  <div id="join-in" class="hidden">
-    <div class="row">
-      <div style="flex:1 1 140px"><label for="ji-code">Join code</label>
-        <input id="ji-code" placeholder="X6KFCT" style="text-transform:uppercase"></div>
-      <div style="flex:2 1 170px"><label for="ji-id">Your sign-in id</label>
-        <input id="ji-id" placeholder="t_sharma"></div>
-      <div style="flex:1 1 150px"><label for="ji-pw">Password</label>
-        <input id="ji-pw" type="password"></div>
-      <button type="button" onclick="doLogin('ji')">Sign in</button>
-    </div>
-    <div id="ji-msg"></div>
-  </div>
 </section>
 
 <!-- ============================== SIGNED IN ============================== -->
@@ -299,6 +363,8 @@ const API = (function () {
 })();
 
 let token = null, roles = [], me = null, joinCode = null, draft = null;
+let institution = null;   // the week's shape, fetched once per sign-in
+let lastSolve = null;     // figures from the most recent generate
 let kind = "school";
 
 // Vocabulary, because a kindergarten does not have "subjects" and a university
@@ -404,9 +470,19 @@ function busy(id, on, label) {
 // navigation
 // ==========================================================================
 function go(which) {
-  for (const id of ["gate", "admin-auth", "join", "home", "result", "review"]) hide(id);
+  for (const id of ["gate", "signin", "admin-auth", "join", "home", "result", "review"]) {
+    hide(id);
+  }
   clear("gate-msg");
+
+  // The masthead is hidden on the landing, where the hero already carries the
+  // title, and shown everywhere else so there is always something to click back
+  // from. Two titles stacked on the first screen reads as a mistake.
+  el("masthead").classList.toggle("hidden", !which);
+
   if (!which) { show("gate"); return; }
+
+  if (which === "signin") { show("signin"); el("si-code").focus(); return; }
 
   if (which === "admin") {
     paintKinds();
@@ -433,12 +509,9 @@ function go(which) {
 }
 
 function pane(id) {
-  for (const group of [["admin-new", "admin-in", "admin-form"],
-                       ["join-new", "join-in"]]) {
+  for (const group of [["admin-new", "admin-form"]]) {
     if (!group.includes(id)) continue;
     group.forEach(p => el(p).classList.toggle("hidden", p !== id));
-    document.querySelectorAll("[data-pane]").forEach(b =>
-      b.classList.toggle("on", b.dataset.pane === id));
   }
   if (id === "admin-new") { hide("review"); show("admin-auth"); }
 }
@@ -677,6 +750,7 @@ async function doLogin(prefix) {
 
 function signOut() {
   token = null; roles = []; me = null; joinCode = null; draft = null;
+  institution = null;
   for (const id of ["home", "result"]) hide(id);
   clear("home-body");
   go(null);
@@ -768,12 +842,14 @@ async function doSolve() {
       return;
     }
     const violations = (poll.hard_violations || []).length;
-    note("admin-msg", violations ? "warn" : "good",
-      `<strong>${esc(poll.placed)} lessons placed, ${violations} hard violations</strong>
-       in ${esc(poll.seconds)}s.` +
-      ((poll.unplaced || []).length
-        ? ` ${(poll.unplaced || []).length} could not be placed — ask why below.`
-        : ""));
+    const unplaced = (poll.unplaced || []).length;
+    note("admin-msg", violations || unplaced ? "warn" : "good",
+      violations || unplaced
+        ? `<strong>${esc(poll.placed)} placed, ${unplaced} could not be placed,
+           ${violations} hard violations.</strong> Ask <em>why can it not be
+           built?</em> for the requests that collide.`
+        : `<strong>Done.</strong> Every lesson placed, nothing clashing.`);
+    lastSolve = poll;
     await showMine();
   } catch (err) {
     note("admin-msg", err.status === 409 ? "warn" : "bad", esc(err.message));
@@ -886,17 +962,26 @@ async function doConstraint() {
 // ==========================================================================
 async function showMine() {
   if (roles.includes("teacher") && !el("c-text")) { await showStaff(); }
+  if (!institution) {
+    try { institution = await api("/institution"); } catch (_) { /* grid falls back */ }
+  }
   try {
     const body = await api("/timetable");
+    const rows = body.rows || [];
     el("result-title").textContent = roles.includes("admin")
-      ? "Every " + vocab().group.toLowerCase() : "Your timetable";
-    el("result-body").innerHTML = rowsTable(body.rows || []);
+      ? "The whole week" : "Your timetable";
+    el("result-body").innerHTML =
+      (roles.includes("admin")
+        ? solveStats()
+        : `<p class="lede">Filtered by your own sign-in. There is no way to ask
+             for anybody else&rsquo;s &mdash; the API takes no person parameter.</p>`) +
+      (rows.length ? weekGrid(rows) : emptyWeek());
     show("result");
+    el("result").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
     if (err.status === 404) {
       el("result-title").textContent = "Your timetable";
-      el("result-body").innerHTML =
-        `<div class="note warn">${esc(err.message)}</div>`;
+      el("result-body").innerHTML = `<div class="note warn">${esc(err.message)}</div>`;
       show("result");
       return;
     }
@@ -904,36 +989,140 @@ async function showMine() {
   }
 }
 
-function rowsTable(rows) {
-  if (!rows.length) {
-    return `<div class="note warn">Nothing is scheduled for you yet. If you have
-      just joined, an administrator still has to assign your
-      ${esc(vocab().subjects.toLowerCase())}.</div>`;
-  }
-  // Field names read off a real response rather than assumed: a row carries
-  // `starts`, `when`, `subject`, `room`, `teacher` and `minutes`. My first
-  // version used `starts_at` and a `group` that does not exist, which would
-  // have rendered a table of blanks that looked like missing data.
-  const days = [...new Set(rows.map(r => r.day))];
-  const byDay = {};
-  for (const row of rows) { (byDay[row.day] ||= []).push(row); }
+function solveStats() {
+  // Figures a principal would actually look at, not every field the job returns.
+  if (!lastSolve) return "";
+  const v = (lastSolve.hard_violations || []).length;
+  const u = (lastSolve.unplaced || []).length;
+  return `<div class="stats">
+    <div class="stat"><b>${esc(lastSolve.placed)}</b><span>lessons placed</span></div>
+    <div class="stat"><b>${v}</b><span>hard violations</span></div>
+    <div class="stat"><b>${u}</b><span>unplaced</span></div>
+    <div class="stat"><b>${esc(lastSolve.seconds)}s</b><span>to solve</span></div>
+  </div>`;
+}
 
-  return `<p class="small muted">${rows.length} sessions. Filtered by your own
-    sign-in — there is no way to ask for anybody else's.</p>` +
-    days.map(day => {
-      const items = byDay[day].slice().sort((a, b) =>
-        String(a.starts).localeCompare(String(b.starts)));
-      return `<h3>${esc(day)}</h3><table><thead><tr>
-        <th>Starts</th><th>${esc(vocab().subject)}</th><th>Room</th>
-        <th>${esc(vocab().teacher)}</th><th class="num">Minutes</th></tr></thead><tbody>` +
-        items.map(r => `<tr>
-          <td>${esc(r.starts)} <span class="muted small">${esc(r.when)}</span></td>
-          <td><strong>${esc(r.subject)}</strong></td>
-          <td>${esc(r.room)}</td>
-          <td>${esc(r.teacher || "")}</td>
-          <td class="num">${esc(r.minutes)}</td></tr>`).join("") +
-        "</tbody></table>";
-    }).join("");
+function emptyWeek() {
+  return `<div class="note warn"><strong>Nothing is scheduled for you yet.</strong>
+    ${roles.includes("teacher")
+      ? `If you have just joined, an administrator still has to assign your
+         ${esc(vocab().subjects.toLowerCase())}.`
+      : "The timetable has not been generated yet."}</div>`;
+}
+
+function hhmm(text) {
+  const [h, m] = String(text).split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function weekGrid(rows) {
+  // A TIMETABLE IS A GRID, not a list of days.
+  //
+  // The first version of this printed one table per day, which is a diary. A
+  // timetable is read by looking DOWN a day and ACROSS a period, and the thing
+  // people most want to see -- where the free time is -- only exists as a
+  // visible gap. So: days across, periods down, and an empty slot drawn as an
+  // empty slot rather than omitted.
+  //
+  // Placement is by (day, start time) matched against the institution's own
+  // period start times, not by parsing the "Fri period 2" label. The label is
+  // for humans; the times are data.
+  if (!institution) {
+    return '<div class="note warn">The week&rsquo;s shape could not be loaded, so ' +
+      'this can only be listed, not laid out.</div>' + plainList(rows);
+  }
+
+  const days = institution.days;
+  const maxPeriods = Math.max(...days.map(d => d.periods));
+
+  // (day index, period index) -> the lesson there, plus how many periods it covers
+  const at = {};
+  for (const row of rows) {
+    const d = days.findIndex(x => x.name === row.day);
+    if (d < 0) continue;
+    const p = days[d].starts.indexOf(row.starts);
+    if (p < 0) continue;
+
+    // A double period is one lesson, so it is one cell spanning two rows. Worked
+    // out from the clock, because period length varies either side of a break.
+    const from = hhmm(row.starts);
+    const until = from + Number(row.minutes || 0);
+    let span = 0;
+    for (let q = p; q < days[d].periods; q++) {
+      if (hhmm(days[d].starts[q]) < until) span++; else break;
+    }
+    at[`${d}|${p}`] = { row, span: Math.max(1, span) };
+    for (let q = p + 1; q < p + Math.max(1, span); q++) at[`${d}|${q}`] = "covered";
+  }
+
+  const breakAfter = {};
+  for (const b of institution.breaks || []) {
+    breakAfter[b.after_period] = b;
+  }
+
+  const head = `<thead><tr><th>Time</th>` +
+    days.map(d => `<th>${esc(d.name)}</th>`).join("") + `</tr></thead>`;
+
+  const body = [];
+  for (let p = 0; p < maxPeriods; p++) {
+    const cells = [];
+    for (let d = 0; d < days.length; d++) {
+      if (p >= days[d].periods) {
+        // The day is simply shorter -- a short Saturday, a half-day
+        // kindergarten. Not free time, and drawn differently so nobody
+        // schedules into it.
+        cells.push('<td class="closed"></td>');
+        continue;
+      }
+      const here = at[`${d}|${p}`];
+      if (here === "covered") continue;        // the cell above spans into this one
+      if (!here) { cells.push('<td class="free"></td>'); continue; }
+
+      const r = here.row;
+      cells.push(
+        `<td${here.span > 1 ? ` rowspan="${here.span}"` : ""}>
+           <div class="cell">
+             <span class="sub">${esc(r.subject)}</span>
+             <span class="meta">${esc(r.room)}${r.teacher ? "<br>" + esc(r.teacher) : ""}
+             ${here.span > 1 ? `<br>${esc(r.minutes)} min (double)` : ""}</span>
+           </div></td>`
+      );
+    }
+
+    // The time label comes from the first day that is open at this period, so a
+    // week where Monday is short still labels the row correctly.
+    const open = days.find(d => p < d.periods);
+    body.push(
+      `<tr><th>${esc(open ? open.starts[p] : "")}
+        <span class="pn">period ${p + 1}</span></th>${cells.join("")}</tr>`
+    );
+
+    if (breakAfter[p + 1]) {
+      const b = breakAfter[p + 1];
+      body.push(
+        `<tr class="brk"><th>${esc(b.minutes)} min</th>
+         <td colspan="${days.length}">${esc(b.name || "Break").toUpperCase()}</td></tr>`
+      );
+    }
+  }
+
+  return `<div class="scroll"><table class="week">${head}<tbody>${body.join("")}
+    </tbody></table></div>
+    <div class="legend">
+      <span><i class="free"></i>free</span>
+      <span><i class="closed"></i>the day does not run that late</span>
+      <span>${rows.length} session${rows.length === 1 ? "" : "s"} shown</span>
+    </div>`;
+}
+
+function plainList(rows) {
+  // The fallback when the week's shape is unavailable. Still readable, still
+  // honest about being a list rather than a timetable.
+  return `<table><thead><tr><th>Day</th><th>Starts</th><th>Subject</th>
+    <th>Room</th><th>Who</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${esc(r.day)}</td><td>${esc(r.starts)}</td>
+      <td><strong>${esc(r.subject)}</strong></td><td>${esc(r.room)}</td>
+      <td>${esc(r.teacher || "")}</td></tr>`).join("") + "</tbody></table>";
 }
 
 // ==========================================================================
