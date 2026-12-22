@@ -10,8 +10,31 @@ in plain English, students see their own week.">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
-  --ink:#16181d;--muted:#5c6370;--line:#dfe2e7;--bg:#f7f7f5;--card:#fff;
-  --accent:#1b5e8a;--good:#1d7a4c;--bad:#a4332a;--warn:#9a5b08;--fixed:#f2eee3;
+  /* Light blue, grey and black.
+     --line is deliberately a good deal darker than a hairline grey: a timetable
+     is read by following a row across and a column down, and a border you have
+     to look for is a border doing nothing. --tint is the blue that fills header
+     cells, so the edge of the grid is obvious without a heavy rule. */
+  --ink:#12161b;          /* near-black, for text        */
+  --muted:#57616e;        /* grey, for secondary text     */
+  --line:#b6cadb;         /* light blue-grey, for borders */
+  --line-soft:#d6e3ee;    /* the same, for inner rules    */
+  --bg:#edf3f8;           /* light blue page              */
+  --card:#fff;
+  --tint:#dbe8f3;         /* light blue fill              */
+  --tint-deep:#c7dcec;
+  --accent:#20618f;       /* blue, for links and focus    */
+  /* The grid gets its OWN, heavier lines. A card edge and a timetable rule
+     doing the same job in the same colour is why the table read as a block
+     of text rather than a grid, so these are deliberately darker than
+     --line and are used nowhere else. */
+  --grid-line:#8fafc8;    /* between cells                */
+  --grid-frame:#5d87a6;   /* around the whole table       */
+  /* A break is a pause, not a lesson and not free time, so it gets a warm
+     band -- light enough to stay background, distinct enough that the eye
+     stops at it when scanning down a day. */
+  --rest:#fdf0db;--rest-line:#e3b269;--rest-ink:#8a5407;
+  --good:#1a6b4a;--bad:#9c3128;--warn:#8a5407;
 }
 body{margin:0;background:var(--bg);color:var(--ink);
   font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
@@ -21,16 +44,19 @@ h1{font-size:1.45rem;margin:0;letter-spacing:-0.02em}
 h2{font-size:1.1rem;margin:0 0 12px;letter-spacing:-0.01em}
 h3{font-size:.95rem;margin:18px 0 8px;color:var(--muted);
   text-transform:uppercase;letter-spacing:.05em;font-weight:600}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
-  padding:18px 20px;margin:16px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:20px 22px;margin:18px 0;box-shadow:0 1px 0 var(--line-soft)}
 label{display:block;font-size:.82rem;color:var(--muted);margin:0 0 3px}
-input,select,textarea{font:inherit;font-size:.92rem;padding:7px 9px;width:100%;
-  border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
+input,select,textarea{font:inherit;font-size:.92rem;padding:8px 10px;width:100%;
+  border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+input:hover,select:hover,textarea:hover{border-color:var(--accent)}
 textarea{min-height:120px;resize:vertical;line-height:1.55}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
-button{font:inherit;font-size:.92rem;padding:8px 16px;border-radius:8px;cursor:pointer;
-  border:1px solid var(--ink);background:var(--ink);color:#fff}
-button.ghost{background:var(--card);color:var(--ink)}
+button{font:inherit;font-size:.92rem;padding:8px 17px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--accent);background:var(--accent);color:#fff}
+button:hover{background:#17506f;border-color:#17506f}
+button.ghost{background:var(--card);color:var(--accent);border-color:var(--line)}
+button.ghost:hover{background:var(--tint);border-color:var(--accent)}
 button.small{padding:4px 10px;font-size:.84rem}
 button:disabled{opacity:.45;cursor:not-allowed}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0 0 10px}
@@ -40,14 +66,15 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .small{font-size:.85rem}
 .pill{display:inline-block;font-size:.76rem;padding:2px 9px;border-radius:999px;
   border:1px solid var(--line);color:var(--muted);background:var(--card)}
-.pill.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pill.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .note{padding:11px 14px;border-radius:9px;margin:12px 0;font-size:.9rem}
-.note.bad{background:#fdf1ef;border:1px solid #f0cdc7;color:var(--bad)}
-.note.good{background:#eff7f2;border:1px solid #c6e3d3;color:var(--good)}
-.note.warn{background:#fdf6e9;border:1px solid #ecd8ae;color:var(--warn)}
+.note.bad{background:#fcf0ee;border:1px solid #e8bcb5;color:var(--bad)}
+.note.good{background:#edf6f1;border:1px solid #b4d9c6;color:var(--good)}
+.note.warn{background:#fdf5e6;border:1px solid #e3cb9e;color:var(--warn)}
 table{border-collapse:collapse;width:100%;font-size:.86rem}
-th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line)}
-th{font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line-soft)}
+th{font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+  background:var(--tint);border-bottom:1px solid var(--line)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table.tt{font-size:.78rem;min-width:600px}
@@ -88,10 +115,12 @@ a{color:var(--accent)}
 .roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));
   gap:14px;max-width:760px;margin:0 auto}
 .roles button{display:flex;flex-direction:column;text-align:center;align-items:center;
-  padding:22px 18px;height:100%;background:var(--card);color:var(--ink);
-  border:1px solid var(--line);border-radius:12px;transition:border-color .12s,transform .12s}
-.roles button:hover{border-color:var(--ink);transform:translateY(-1px)}
-.roles .ico{font-size:1.5rem;line-height:1;margin-bottom:9px}
+  padding:24px 18px;height:100%;background:var(--card);color:var(--ink);
+  border:1px solid var(--line);border-radius:10px;
+  transition:border-color .12s,transform .12s,box-shadow .12s}
+.roles button:hover{border-color:var(--accent);transform:translateY(-1px);
+  box-shadow:0 2px 8px rgba(32,97,143,.14)}
+.roles .ico{font-size:1.5rem;line-height:1;margin-bottom:10px;color:var(--accent)}
 .roles strong{display:block;font-size:1.02rem;margin-bottom:5px}
 .roles span.what{display:block;font-size:.85rem;color:var(--muted);font-weight:400;
   line-height:1.5}
@@ -101,45 +130,65 @@ a{color:var(--accent)}
 
 /* ---- step headers ---- */
 .step{display:flex;align-items:baseline;gap:9px;margin:0 0 4px}
-.step .n{flex:0 0 auto;width:23px;height:23px;border-radius:50%;background:var(--ink);
+.step .n{flex:0 0 auto;width:23px;height:23px;border-radius:50%;background:var(--accent);
   color:#fff;font-size:.78rem;display:grid;place-items:center;font-weight:600}
 .step h2{margin:0}
 .lede{color:var(--muted);font-size:.9rem;margin:0 0 18px;max-width:62ch}
 
-/* ---- the timetable grid ---- */
-table.week{border-collapse:separate;border-spacing:0;width:100%;min-width:620px;
+/* ---- the timetable grid ----
+   A complete frame, not hairlines. Every cell carries a right and bottom rule,
+   the table carries the top and left, so the grid closes on all four sides with
+   no doubled lines. Header cells are filled rather than bordered heavily:
+   a timetable is read by following a row across and a column down, and a
+   border you have to look for is a border doing nothing. */
+.weekwrap{border:2px solid var(--grid-frame);border-radius:8px;overflow:hidden;
+  background:var(--card)}
+table.week{border-collapse:separate;border-spacing:0;width:100%;min-width:640px;
   font-size:.79rem;table-layout:fixed}
-table.week th,table.week td{border-right:1px solid var(--line);
-  border-bottom:1px solid var(--line);padding:0;vertical-align:top}
-table.week thead th{background:#f0f1f2;border-top:1px solid var(--line);
-  padding:7px 8px;text-align:center;font-size:.76rem;letter-spacing:.04em}
-table.week thead th:first-child,table.week tbody th{border-left:1px solid var(--line)}
-table.week tbody th{background:#fafbfb;padding:7px 8px;text-align:right;
-  white-space:nowrap;font-weight:500;color:var(--muted);width:96px}
-table.week tbody th .pn{display:block;font-size:.7rem;opacity:.75}
-table.week td.free{background:repeating-linear-gradient(45deg,transparent,
-  transparent 5px,#fafafa 5px,#fafafa 10px)}
-table.week td.closed{background:#f2f2f0}
-.cell{padding:7px 8px;min-height:50px}
-.cell .sub{font-weight:600;display:block;line-height:1.25}
-.cell .meta{color:var(--muted);font-size:.72rem;display:block;margin-top:2px;
-  line-height:1.35}
-tr.brk th,tr.brk td{background:#faf7ef;border-bottom:1px solid var(--line)}
-tr.brk td{padding:4px 8px;text-align:center;color:var(--warn);font-size:.74rem;
-  letter-spacing:.05em}
+table.week th,table.week td{border-right:1px solid var(--grid-line);
+  border-bottom:1px solid var(--grid-line);padding:0;vertical-align:top}
+table.week th:last-child,table.week td:last-child{border-right:0}
+table.week tr:last-child th,table.week tr:last-child td{border-bottom:0}
+table.week thead th{background:var(--tint-deep);padding:9px 8px;text-align:center;
+  font-size:.76rem;letter-spacing:.05em;color:var(--ink);font-weight:600;
+  border-bottom:2px solid var(--grid-frame);text-transform:uppercase}
+table.week thead th:first-child{background:var(--tint-deep)}
+table.week tbody th{background:var(--tint);padding:8px 9px;text-align:right;
+  white-space:nowrap;font-weight:600;color:var(--ink);width:98px;
+  border-right:2px solid var(--grid-frame);text-transform:none;letter-spacing:0;
+  font-size:.78rem}
+table.week tbody th .pn{display:block;font-size:.69rem;font-weight:400;
+  color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-top:1px}
+table.week td.free{background:repeating-linear-gradient(45deg,#fff,#fff 6px,
+  #f2f7fb 6px,#f2f7fb 12px)}
+table.week td.closed{background:#e4eaf0}
+.cell{padding:8px 9px;min-height:54px;border-left:3px solid var(--accent)}
+.cell .sub{font-weight:600;display:block;line-height:1.25;color:var(--ink)}
+.cell .meta{color:var(--muted);font-size:.72rem;display:block;margin-top:3px;
+  line-height:1.4}
+tr.brk th,tr.brk td{background:var(--rest);
+  border-top:1px solid var(--rest-line);border-bottom:1px solid var(--rest-line)}
+tr.brk th{color:var(--rest-ink);font-weight:600}
+tr.brk td{padding:6px 8px;text-align:center;color:var(--rest-ink);
+  font-size:.73rem;letter-spacing:.1em;font-weight:700}
 .legend{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font-size:.78rem;
   color:var(--muted);align-items:center}
 .legend i{display:inline-block;width:13px;height:13px;border:1px solid var(--line);
   margin-right:5px;vertical-align:-2px}
-.legend i.free{background:repeating-linear-gradient(45deg,transparent,transparent 4px,
-  #e8e8e8 4px,#e8e8e8 8px)}
-.legend i.closed{background:#f2f2f0}
+.legend i.free{background:repeating-linear-gradient(45deg,#fff,#fff 4px,
+  #e3eef7 4px,#e3eef7 8px)}
+.legend i.closed{background:#e4eaf0}
+.legend i.rest{background:var(--rest);border-color:var(--rest-line)}
+.legend i.booked{background:var(--card);border-left:3px solid var(--accent)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;
   margin:0 0 16px}
-.stat{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--card)}
-.stat b{display:block;font-size:1.3rem;line-height:1.15;font-variant-numeric:tabular-nums}
+.stat{border:1px solid var(--line);border-radius:8px;padding:11px 13px;
+  background:var(--card);border-left:3px solid var(--accent)}
+.stat b{display:block;font-size:1.35rem;line-height:1.15;color:var(--ink);
+  font-variant-numeric:tabular-nums}
 .stat span{display:block;font-size:.76rem;color:var(--muted);margin-top:1px}
-code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-size:.88em}
+code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
+  border:1px solid var(--line-soft)}
 .code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.15rem;
   letter-spacing:.12em;font-weight:600}
 </style>
@@ -1106,10 +1155,12 @@ function weekGrid(rows) {
     }
   }
 
-  return `<div class="scroll"><table class="week">${head}<tbody>${body.join("")}
-    </tbody></table></div>
+  return `<div class="scroll"><div class="weekwrap"><table class="week">${head}
+    <tbody>${body.join("")}</tbody></table></div></div>
     <div class="legend">
+      <span><i class="booked"></i>a lesson</span>
       <span><i class="free"></i>free</span>
+      <span><i class="rest"></i>break</span>
       <span><i class="closed"></i>the day does not run that late</span>
       <span>${rows.length} session${rows.length === 1 ? "" : "s"} shown</span>
     </div>`;
