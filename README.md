@@ -69,12 +69,32 @@ An administrator describes their school in prose and gets a **reviewable draft**
 It creates nothing. Three things are checked before it is ever shown: it must
 parse through the same function registration uses; everything the description
 did not state is listed as an assumption, with invented names flagged first; and
-per-class capacity is checked, because a class needing more teaching time than
-its week holds is arithmetic rather than opinion.
+capacity is checked for **every resource** — per class, per room kind, per room
+and per teacher — because a class, a laboratory or a person needing more
+teaching time than the week holds is arithmetic rather than opinion.
+
+That last check was widened after a real kindergarten slipped through: 24
+sessions all needing a room, one room, a 20-period week. Only the class was
+being checked, so the draft came back usable with four sessions that could never
+be placed.
 
 The model may not invent real people. Asked for "six teachers" with no names, it
 emits placeholders and says so — a draft of six plausible invented names reads
 exactly like a draft of six real ones.
+
+### And none of it is required
+
+**A deployment with no `LLM_API_KEY` is fully usable.** The three features above
+refuse with a clear message; everything else — registration, sign-in, setting the
+institution up, collecting availability, solving, the timetable — works exactly
+as it does with a key, because an administrator can fill in a **six-step form**
+instead of writing a paragraph. It reaches the same schema, runs the same
+capacity arithmetic in the browser so the warning arrives while the figure that
+caused it is still on screen, and its payload is tested against the real API
+rather than against its own shape.
+
+That matters more than it sounds: a deployment that could only be set up by a
+language model would be a demo of a language model, not a timetabler.
 
 ---
 
@@ -152,15 +172,15 @@ benchmark rather than against itself.
 ## Architecture
 
 ```
-core/     the model: time grid, resources, schema, validator, ITC adapter    2,644 lines
+core/     the model: time grid, resources, schema, validator, ITC adapter    2,708 lines
 solver/   conflict graph, matching, DSATUR, propagation, backtracking,
           annealing, QuickXplain                                            2,176 lines
 llm/      the chat client, English-to-constraint parsing, conflict
-          explanation, institution drafting                                 1,583 lines
-api/      JWT auth, institutions, background jobs, HTTP routes              2,182 lines
-web/      the application page and the benchmark write-up                   1,869 lines
-bench/    harnesses over synthetic and ITC instances                        1,241 lines
-tests/    417 tests                                                         6,610 lines
+          explanation, institution drafting                                 1,659 lines
+api/      JWT auth, institutions, background jobs, HTTP routes              2,220 lines
+web/      the application page, the admin form, the benchmark write-up      2,482 lines
+bench/    harnesses over synthetic and ITC instances                        1,275 lines
+tests/    518 tests                                                         8,792 lines
 ```
 
 **The engine imports nothing but the standard library.** `core/`, `solver/`,
@@ -261,8 +281,15 @@ accepted so institutions can express them, and they currently affect nothing.
 **Soft preferences are recorded, not weighted.** A teacher's "I would rather
 not" is stored and shown; no cost component reads it yet.
 
-**The benchmark harnesses have no unit tests of their own.** They produce every
-published figure above, which makes this the most uncomfortable gap on the list.
+**`bench/run.py` has no 19-instance filter.** `compare` and `pipeline` hold
+comp11 and comp15 back from their summary lines, as every published CB-CTT table
+does; `run` reports all 21 together. The figures above come from `compare` and
+`pipeline`, so they are unaffected — but the two tools disagree, and that is a
+trap for anyone reading `run`'s output as if it were the headline.
+
+**The admin form has never been used by a human.** It is exercised by node and
+end-to-end against the real API, which is not the same as somebody typing into
+it on a phone.
 
 ---
 
