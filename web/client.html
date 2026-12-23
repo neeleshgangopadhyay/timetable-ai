@@ -320,9 +320,71 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
 
 
   <div id="admin-form" class="hidden">
-    <p class="small muted">The form is on the way. For now, describe the
-    institution in words above &mdash; it reaches exactly the same schema.</p>
-    <button class="ghost small" type="button" onclick="pane('admin-new')">Back</button>
+    <p class="crumb"><a onclick="pane('admin-new')">&larr; describe it in words instead</a></p>
+    <p class="lede">Every row here is something only you know. Nothing is sent
+      until you press create at the bottom, and the figures beside each heading
+      update as you type.</p>
+
+    <h3>1 &middot; The institution</h3>
+    <div class="row">
+      <div style="flex:1 1 260px"><label for="f-inst">What is it called?</label>
+        <input id="f-inst" placeholder="Rosewood Secondary School"></div>
+    </div>
+    <p class="small muted" style="margin:2px 0 10px">The kind was chosen above,
+      and it sets the wording and the sensible defaults below.</p>
+
+    <h3>2 &middot; The week</h3>
+    <div class="row">
+      <div style="flex:0 1 150px"><label for="f-start">First period starts</label>
+        <input id="f-start" value="08:30" placeholder="08:30"></div>
+      <div style="flex:0 1 150px"><label for="f-mins">A period lasts</label>
+        <input id="f-mins" type="number" min="5" max="240" value="40"></div>
+    </div>
+    <p class="small muted" style="margin:2px 0 10px">Minutes. Every break below
+      must divide evenly into this, or the week cannot be laid out.</p>
+    <table><thead><tr><th>Day</th><th>Periods</th><th></th></tr></thead>
+      <tbody id="f-days"></tbody></table>
+    <button class="ghost small" type="button" onclick="addRow('days')">Add a day</button>
+
+    <p class="crumb" style="margin-top:14px">Breaks</p>
+    <p class="small muted" style="margin:0 0 8px">Optional. A break sits after a
+      period and pushes everything later; it is not a period itself.</p>
+    <table><thead><tr><th>After period</th><th>Minutes</th><th>Called</th><th></th></tr></thead>
+      <tbody id="f-breaks"></tbody></table>
+    <button class="ghost small" type="button" onclick="addRow('breaks')">Add a break</button>
+
+    <h3>3 &middot; Teachers <span class="small muted" id="f-tcount"></span></h3>
+    <table><thead><tr><th>Name</th><th></th></tr></thead>
+      <tbody id="f-teachers"></tbody></table>
+    <button class="ghost small" type="button" onclick="addRow('teachers')">Add a teacher</button>
+
+    <h3>4 &middot; Rooms <span class="small muted" id="f-rcount"></span></h3>
+    <table><thead><tr><th>Name</th><th>Kind</th><th>Seats</th><th></th></tr></thead>
+      <tbody id="f-rooms"></tbody></table>
+    <button class="ghost small" type="button" onclick="addRow('rooms')">Add a room</button>
+
+    <h3 id="f-grouphead">5 &middot; Classes</h3>
+    <table><thead><tr><th>Name</th><th>Pupils</th><th></th></tr></thead>
+      <tbody id="f-groups"></tbody></table>
+    <button class="ghost small" type="button" onclick="addRow('groups')">Add a class</button>
+
+    <h3>6 &middot; Lessons</h3>
+    <p class="small muted" style="margin:0 0 8px">One row per subject per class.
+      &ldquo;Spread over&rdquo; is the fewest different days those sessions should
+      fall on &mdash; raise it to stop three maths lessons landing on one morning.</p>
+    <div class="scroll">
+    <table><thead><tr>
+      <th>Subject</th><th>Class</th><th>Teacher</th><th>Per week</th>
+      <th>Periods long</th><th>Spread over</th><th>Needs</th><th></th>
+    </tr></thead><tbody id="f-lessons"></tbody></table></div>
+    <button class="ghost small" type="button" onclick="addRow('lessons')">Add a lesson</button>
+
+    <div id="f-capacity" style="margin-top:18px"></div>
+    <div class="row" style="margin-top:14px">
+      <button type="button" onclick="createFromForm()" id="f-btn">Create it</button>
+      <button class="ghost" type="button" onclick="pane('admin-new')">Back</button>
+    </div>
+    <div id="f-msg"></div>
   </div>
 </section>
 
@@ -573,6 +635,30 @@ function pane(id) {
     group.forEach(p => el(p).classList.toggle("hidden", p !== id));
   }
   if (id === "admin-new") { hide("review"); show("admin-auth"); }
+  // Built on first sight rather than at load, so the chosen kind is already
+  // known and the defaults are that kind's own.
+  if (id === "admin-form") openForm();
+}
+
+function openForm() {
+  if (!form) { form = blankForm(); applyKindDefaults(); }
+  paintForm();
+}
+
+function applyKindDefaults() {
+  el("f-start").value = vocab().start;
+  el("f-mins").value = vocab().periodMinutes;
+}
+
+function formTouched() {
+  // "Touched" means a name typed anywhere, not a number nudged: the numbers
+  // all start non-empty, so treating them as evidence would make every form
+  // touched before it was opened.
+  if (!form) return false;
+  return [...form.teachers, ...form.rooms, ...form.groups]
+      .some(row => row.name.trim())
+    || form.lessons.some(row => row.subject.trim())
+    || el("f-inst").value.trim() !== "";
 }
 
 function paintKinds() {
@@ -592,6 +678,10 @@ function setKind(next) {
   if (el("a-describe").dataset.fromExample) {
     el("a-describe").value = vocab().example;
   }
+  // The same courtesy for the form: a kindergarten's week is not a college's,
+  // so switching kind should move the defaults -- but only while they are still
+  // defaults. Somebody who has entered three teachers keeps them.
+  if (form && !formTouched()) { form = blankForm(); applyKindDefaults(); paintForm(); }
   paintKinds();
 }
 
@@ -1194,6 +1284,314 @@ function plainList(rows) {
 // minute is how a working deployment gets mistaken for a dead one, so the wait
 // is shown as progress and retried automatically. The page itself is served
 // from a host that never sleeps, which is the whole reason the two are split.
+// ======================= THE FORM, FOR WHEN THERE IS NO MODEL =============
+//
+// WHY THIS EXISTS AT ALL. The English path needs a language model, and the
+// deployment treats that model as optional -- so without this, a visitor with no
+// API key configured could register an account and then do nothing whatsoever.
+// The one gap a stranger opening the live link would actually hit.
+//
+// STATE, NOT THE DOM. Every row lives in `form` and the tables are drawn from
+// it. Reading values back out of inputs at submit time is the obvious shortcut
+// and the wrong one: the lesson rows carry dropdowns of teachers and classes, so
+// renaming a teacher has to move through every lesson that names them. With the
+// DOM as the source of truth that sync is manual and gets forgotten; with one
+// object it is a redraw.
+
+let form = null;
+
+function blankForm() {
+  // KINDS already holds a sensible week for each kind -- a kindergarten is five
+  // half-hour slots from nine, a college six one-hour ones -- and those figures
+  // are what the English path shows as its example. Reusing them means the form
+  // and the paragraph start from the same place instead of quietly disagreeing.
+  const shape = vocab();
+  return {
+    days: ["Mon", "Tue", "Wed", "Thu", "Fri"].map(
+      name => ({ name, periods: shape.periods })),
+    breaks: [{ after_period: Math.max(1, Math.floor(shape.periods / 2)),
+               minutes: shape.periodMinutes, name: "Break" }],
+    teachers: [{ name: "" }],
+    rooms: [{ name: "", kind: "classroom", capacity: 40 }],
+    groups: [{ name: "", size: 35 }],
+    lessons: [{ subject: "", group: 0, teacher: 0, sessions: 5,
+                duration_periods: 1, min_days: 3, room_kind: "" }],
+  };
+}
+
+const BLANK = {
+  days: () => ({ name: "", periods: 7 }),
+  breaks: () => ({ after_period: 2, minutes: 20, name: "Break" }),
+  teachers: () => ({ name: "" }),
+  rooms: () => ({ name: "", kind: "classroom", capacity: 40 }),
+  groups: () => ({ name: "", size: 35 }),
+  lessons: () => ({ subject: "", group: 0, teacher: 0, sessions: 5,
+                   duration_periods: 1, min_days: 3, room_kind: "" }),
+};
+
+function addRow(which) {
+  form[which].push(BLANK[which]());
+  paintForm();
+}
+
+function dropRow(which, index) {
+  // Never leave zero rows in the three that an institution cannot exist
+  // without: an empty table with no "add" affordance in sight reads as broken.
+  form[which].splice(index, 1);
+  if (!form[which].length && which !== "breaks") form[which].push(BLANK[which]());
+  paintForm();
+}
+
+function setCell(which, index, field, value) {
+  const row = form[which][index];
+  row[field] = (typeof row[field] === "number") ? Number(value) : value;
+  // A teacher's or class's NAME changes what the lesson dropdowns read, and a
+  // room's KIND changes what the "Needs" column offers, so those redraw. The
+  // rest do not, because redrawing on every keystroke would move the caret.
+  if (field === "name" || field === "kind") paintForm({ keep: which + ":" + index + ":" + field });
+  else paintCapacity();
+}
+
+function cell(which, index, field, attrs) {
+  const value = form[which][index][field];
+  const id = "fx-" + which + "-" + index + "-" + field;
+  return `<input id="${id}" ${attrs || ""} value="${esc(String(value))}"
+    oninput="setCell('${which}',${index},'${field}',this.value)">`;
+}
+
+function picker(which, index, field, options) {
+  const chosen = String(form[which][index][field]);
+  const body = options.map(([v, label]) =>
+    `<option value="${esc(String(v))}"${String(v) === chosen ? " selected" : ""}>${esc(label)}</option>`
+  ).join("");
+  return `<select onchange="setCell('${which}',${index},'${field}',this.value)">${body}</select>`;
+}
+
+function binRow(which, index) {
+  return `<td><button class="ghost small" type="button"
+    onclick="dropRow('${which}',${index})" title="Remove">&times;</button></td>`;
+}
+
+function roomKinds() {
+  const seen = [];
+  for (const room of form.rooms) {
+    const kind = (room.kind || "").trim();
+    if (kind && !seen.includes(kind)) seen.push(kind);
+  }
+  return seen;
+}
+
+function paintForm(opts) {
+  const keep = (opts && opts.keep) || null;
+  const named = (list, label) => list.map((row, i) =>
+    [i, (row.name || row.subject || "").trim() || `(${label} ${i + 1})`]);
+
+  el("f-days").innerHTML = form.days.map((row, i) => `<tr>
+    <td>${cell("days", i, "name", 'placeholder="Mon"')}</td>
+    <td>${cell("days", i, "periods", 'type="number" min="1" max="20"')}</td>
+    ${binRow("days", i)}</tr>`).join("");
+
+  el("f-breaks").innerHTML = form.breaks.map((row, i) => `<tr>
+    <td>${cell("breaks", i, "after_period", 'type="number" min="1" max="20"')}</td>
+    <td>${cell("breaks", i, "minutes", 'type="number" min="5" max="180"')}</td>
+    <td>${cell("breaks", i, "name", 'placeholder="Lunch"')}</td>
+    ${binRow("breaks", i)}</tr>`).join("");
+
+  el("f-teachers").innerHTML = form.teachers.map((row, i) => `<tr>
+    <td>${cell("teachers", i, "name", 'placeholder="Rajesh Sharma"')}</td>
+    ${binRow("teachers", i)}</tr>`).join("");
+
+  el("f-rooms").innerHTML = form.rooms.map((row, i) => `<tr>
+    <td>${cell("rooms", i, "name", 'placeholder="Room 9A"')}</td>
+    <td>${cell("rooms", i, "kind", 'placeholder="classroom"')}</td>
+    <td>${cell("rooms", i, "capacity", 'type="number" min="1" max="2000"')}</td>
+    ${binRow("rooms", i)}</tr>`).join("");
+
+  el("f-groups").innerHTML = form.groups.map((row, i) => `<tr>
+    <td>${cell("groups", i, "name", 'placeholder="' + esc(vocab().group) + ' A"')}</td>
+    <td>${cell("groups", i, "size", 'type="number" min="1" max="2000"')}</td>
+    ${binRow("groups", i)}</tr>`).join("");
+
+  const groups = named(form.groups, vocab().group.toLowerCase());
+  const teachers = named(form.teachers, "teacher");
+  const kinds = [["", "any room"]].concat(roomKinds().map(k => [k, "a " + k]));
+
+  el("f-lessons").innerHTML = form.lessons.map((row, i) => `<tr>
+    <td>${cell("lessons", i, "subject", 'placeholder="Mathematics"')}</td>
+    <td>${picker("lessons", i, "group", groups)}</td>
+    <td>${picker("lessons", i, "teacher", teachers)}</td>
+    <td>${cell("lessons", i, "sessions", 'type="number" min="1" max="40"')}</td>
+    <td>${cell("lessons", i, "duration_periods", 'type="number" min="1" max="8"')}</td>
+    <td>${cell("lessons", i, "min_days", 'type="number" min="1" max="7"')}</td>
+    <td>${picker("lessons", i, "room_kind", kinds)}</td>
+    ${binRow("lessons", i)}</tr>`).join("");
+
+  el("f-grouphead").textContent = "5 \u00b7 " + vocab().groups;
+  el("f-tcount").textContent = form.teachers.filter(t => t.name.trim()).length + " named";
+  el("f-rcount").textContent = form.rooms.filter(r => r.name.trim()).length + " named";
+
+  paintCapacity();
+  if (keep) {
+    const field = el("fx-" + keep.split(":").join("-"));
+    if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+  }
+}
+
+function slug(text, used) {
+  let base = String(text).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  if (!base) base = "x";
+  let id = base, n = 2;
+  while (used.has(id)) { id = base + "_" + n; n += 1; }
+  used.add(id);
+  return id;
+}
+
+// The same arithmetic the server runs, in the browser, so the answer arrives
+// while the number that caused it is still on screen. It is NOT a substitute
+// for the server's check -- that one still runs on create and is the one that
+// decides. This is the early warning; that is the guarantee.
+function capacityOf() {
+  const periods = form.days.reduce((total, day) => total + Math.max(0, Number(day.periods) || 0), 0);
+  const demand = form.lessons.reduce((total, lesson) =>
+    total + (Number(lesson.sessions) || 0) * (Number(lesson.duration_periods) || 1), 0);
+  const rooms = form.rooms.filter(r => r.name.trim()).length;
+  const teachers = form.teachers.filter(t => t.name.trim()).length;
+
+  const notes = [];
+  if (!periods) notes.push(["bad", "The week has no periods in it at all."]);
+  if (rooms && demand > periods * rooms) {
+    notes.push(["bad", `There are more lessons than the rooms can hold:
+      ${demand} periods of teaching against ${periods * rooms} available
+      across ${rooms} room${rooms === 1 ? "" : "s"}. No timetable can exist.`]);
+  }
+  for (const [index, group] of form.groups.entries()) {
+    const own = form.lessons
+      .filter(l => Number(l.group) === index)
+      .reduce((t, l) => t + (Number(l.sessions) || 0) * (Number(l.duration_periods) || 1), 0);
+    if (periods && own > periods) {
+      notes.push(["bad", `${esc(group.name.trim() || "that " + vocab().group.toLowerCase())}
+        has ${own} periods of lessons in a ${periods}-period week.`]);
+    }
+  }
+  for (const [index, teacher] of form.teachers.entries()) {
+    if (!teacher.name.trim()) continue;
+    const load = form.lessons
+      .filter(l => Number(l.teacher) === index)
+      .reduce((t, l) => t + (Number(l.sessions) || 0) * (Number(l.duration_periods) || 1), 0);
+    if (periods && load > periods) {
+      notes.push(["bad", `${esc(teacher.name)} is given ${load} periods of
+        lessons in a ${periods}-period week.`]);
+    }
+  }
+  return { periods, demand, rooms, teachers, notes };
+}
+
+function paintCapacity() {
+  const { periods, demand, rooms, notes } = capacityOf();
+  const head = `<p class="small muted" style="margin:0 0 6px">
+    ${demand} periods of teaching to place, ${periods} periods in the week,
+    ${rooms} room${rooms === 1 ? "" : "s"}
+    &mdash; ${periods * rooms} room-periods available.</p>`;
+  el("f-capacity").innerHTML = head + notes
+    .map(([cls, text]) => `<div class="note ${cls}">${text}</div>`).join("");
+}
+
+function formPayload() {
+  const used = new Set();
+  const people = form.teachers
+    .filter(t => t.name.trim())
+    .map(t => ({ id: slug("t_" + t.name, used), name: t.name.trim(), roles: ["teacher"] }));
+  const rooms = form.rooms
+    .filter(r => r.name.trim())
+    .map(r => ({ id: slug("r_" + r.name, used), name: r.name.trim(),
+                 kind: (r.kind || "classroom").trim() || "classroom",
+                 capacity: Number(r.capacity) || 1 }));
+  const groups = form.groups
+    .filter(g => g.name.trim())
+    .map(g => ({ id: slug("g_" + g.name, used), name: g.name.trim(),
+                 size: Number(g.size) || 1 }));
+
+  // The dropdowns hold INDICES into the teacher and class arrays, so a row
+  // whose person was deleted resolves to nothing and is dropped rather than
+  // naming an id that does not exist -- which the server would reject with a
+  // message about an activity naming an unknown teacher, true but baffling.
+  const teacherId = i => (people[Number(i)] || {}).id;
+  const groupId = i => (groups[Number(i)] || {}).id;
+
+  const activities = [];
+  for (const lesson of form.lessons) {
+    if (!lesson.subject.trim()) continue;
+    const teacher = teacherId(lesson.teacher), group = groupId(lesson.group);
+    if (!teacher || !group) continue;
+    const activity = {
+      id: slug("a_" + lesson.subject + "_" + group, used),
+      subject: lesson.subject.trim(), teacher, group,
+      sessions: Number(lesson.sessions) || 1,
+      duration_periods: Number(lesson.duration_periods) || 1,
+      min_days: Number(lesson.min_days) || 1,
+    };
+    if ((lesson.room_kind || "").trim()) activity.room_kind = lesson.room_kind.trim();
+    activities.push(activity);
+  }
+
+  return {
+    institution: { name: el("f-inst").value.trim(), type: kind },
+    grid: {
+      day_start: el("f-start").value.trim(),
+      period_minutes: Number(el("f-mins").value) || 40,
+      days: form.days.filter(d => d.name.trim())
+        .map(d => ({ name: d.name.trim(), periods: Number(d.periods) || 1 })),
+      breaks: form.breaks.filter(b => Number(b.minutes) > 0)
+        .map(b => ({ after_period: Number(b.after_period) || 1,
+                     minutes: Number(b.minutes), name: (b.name || "Break").trim() })),
+    },
+    people, rooms, groups, activities,
+  };
+}
+
+async function createFromForm() {
+  const name = el("a-name").value.trim();
+  const password = el("a-pw").value;
+  if (!el("f-inst").value.trim()) {
+    note("f-msg", "bad", "The institution needs a name &mdash; it is the first field above.");
+    return;
+  }
+  if (!name) { note("f-msg", "bad", "Your own name is needed, further up the page."); return; }
+  if (password.length < 8) {
+    note("f-msg", "bad", "Choose a password of at least 8 characters, further up the page.");
+    return;
+  }
+
+  const payload = formPayload();
+  // Refuse locally only for the things that make the request meaningless. Every
+  // other judgement is the server's, because the server is the one that decides
+  // and a second opinion here could disagree with it.
+  if (!payload.activities.length) {
+    note("f-msg", "bad", "Add at least one lesson, with a subject, a class and a teacher.");
+    return;
+  }
+  if (!payload.rooms.length) { note("f-msg", "bad", "Add at least one room."); return; }
+
+  busy("f-btn", true, "Creating…");
+  try {
+    const created = await api("/register/admin", {
+      method: "POST", auth: false,
+      body: { name, password, title: el("a-title").value,
+              teaches: el("a-teaches").checked, institution: payload },
+    });
+    adopt(created);
+    note("home-body", "good",
+      `<strong>${esc(payload.institution.name)} created.</strong>
+       Give this join code to your staff and students:
+       <div class="code" style="margin:8px 0">${esc(created.code)}</div>`);
+    await showAdmin();
+  } catch (err) {
+    note("f-msg", "bad", esc(err.message));
+  } finally {
+    busy("f-btn", false);
+  }
+}
+
 async function wake({ attempts = 14, gap = 5000 } = {}) {
   for (let n = 1; n <= attempts; n++) {
     try {

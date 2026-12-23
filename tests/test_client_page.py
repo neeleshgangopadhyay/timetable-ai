@@ -458,3 +458,261 @@ def test_clock_times_are_parsed_as_minutes(tmp_path):
         {}, tmp_path,
     )
     assert got == {"morning": 510, "noon": 720, "midnight": 0, "junk": 0}
+
+# ==========================================================================
+# 6. THE ADMIN FORM
+# ==========================================================================
+#
+# The form exists because the English path needs a language model and the model
+# is optional, so without it a visitor with no API key can register and then do
+# nothing. That makes the form the last thing standing between a stranger with
+# the live link and a working timetable.
+#
+# THE TEST THAT MATTERS IS THE LAST ONE. Everything here builds a payload in the
+# browser's own code and then feeds it to the REAL API. A form that assembles
+# tidy-looking JSON the server rejects is the exact failure this cannot have,
+# and no amount of checking the shape in JavaScript would catch it -- only the
+# server's own answer does.
+
+_FORM_HARNESS = """
+const fs = require("fs");
+const page = fs.readFileSync(%(page)s, "utf8");
+const pick = name => {
+  const i = page.indexOf("function " + name + "(");
+  if (i < 0) throw new Error("no such function: " + name);
+  let depth = 0, started = false;
+  for (let j = i; j < page.length; j++) {
+    if (page[j] === "{") { depth++; started = true; }
+    else if (page[j] === "}") { depth--; if (started && depth === 0) return page.slice(i, j + 1); }
+  }
+  throw new Error("unterminated function: " + name);
+};
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// The page reads its own inputs, so they need to exist. Values are set by the
+// test through FIELDS, which is what a person typing would produce.
+const FIELDS = %(fields)s;
+const el = id => ({
+  get value() { return FIELDS[id] === undefined ? "" : String(FIELDS[id]); },
+  set value(v) { FIELDS[id] = v; },
+  set innerHTML(v) { FIELDS["html:" + id] = v; },
+  get innerHTML() { return FIELDS["html:" + id] || ""; },
+  set textContent(v) { FIELDS["text:" + id] = v; },
+  dataset: {},
+});
+let kind = %(kind)s;
+const KIND_SHAPES = {
+  kindergarten: { group: "Group", groups: "Groups", periods: 5, periodMinutes: 30, start: "09:00" },
+  school: { group: "Class", groups: "Classes", periods: 7, periodMinutes: 40, start: "08:30" },
+  college: { group: "Section", groups: "Sections", periods: 6, periodMinutes: 60, start: "09:00" },
+};
+const vocab = () => KIND_SHAPES[kind];
+
+eval(pick("blankForm"));
+eval(pick("slug"));
+eval(pick("capacityOf"));
+eval(pick("formPayload"));
+let form = blankForm();
+%(body)s
+"""
+
+
+def _form(body: str, tmp_path: Path, *, fields: dict | None = None, kind: str = "school"):
+    """Run JavaScript against the page's own form functions and return its JSON."""
+    base = {"f-inst": "Rosewood Secondary School", "f-start": "08:30", "f-mins": 40}
+    base.update(fields or {})
+    script = _FORM_HARNESS % {
+        "page": json.dumps(str(PAGE)),
+        "fields": json.dumps(base),
+        "kind": json.dumps(kind),
+        "body": body,
+    }
+    path = tmp_path / "form.js"
+    path.write_text(script, encoding="utf-8")
+    done = subprocess.run([NODE, str(path)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+FILL = """
+form.teachers = [{name: "Rajesh Sharma"}, {name: "Meera Iyer"}];
+form.rooms = [{name: "Room 9A", kind: "classroom", capacity: 45},
+              {name: "Science Lab", kind: "lab", capacity: 30}];
+form.groups = [{name: "Class 9A", size: 42}, {name: "Class 10A", size: 38}];
+form.lessons = [
+  {subject: "Mathematics", group: 0, teacher: 0, sessions: 6, duration_periods: 1, min_days: 4, room_kind: ""},
+  {subject: "Mathematics", group: 1, teacher: 0, sessions: 6, duration_periods: 1, min_days: 4, room_kind: ""},
+  {subject: "English", group: 0, teacher: 1, sessions: 4, duration_periods: 1, min_days: 3, room_kind: ""},
+  {subject: "English", group: 1, teacher: 1, sessions: 4, duration_periods: 1, min_days: 3, room_kind: ""},
+  {subject: "Practical", group: 0, teacher: 1, sessions: 2, duration_periods: 2, min_days: 2, room_kind: "lab"},
+];
+"""
+
+
+@needs_node
+def test_the_form_starts_from_the_defaults_of_the_kind_that_was_chosen(tmp_path):
+    """
+    A kindergarten's week is not a college's. KINDS already carries a sensible
+    week for each, and it is the same data the English example uses -- so the
+    form and the paragraph start from one place instead of quietly disagreeing.
+    """
+    school = _form("console.log(JSON.stringify(form.days));", tmp_path, kind="school")
+    kinder = _form("console.log(JSON.stringify(form.days));", tmp_path, kind="kindergarten")
+
+    assert [d["periods"] for d in school] == [7] * 5
+    assert [d["periods"] for d in kinder] == [5] * 5
+
+
+@needs_node
+def test_every_generated_id_is_unique_even_when_two_people_share_a_name(tmp_path):
+    """
+    Two teachers called Rajesh Sharma is not a silly case -- it is the Session 9
+    duplicate-person bug in a different costume. Slugging both to `t_rajesh_sharma`
+    would make the second silently overwrite the first in the server's dict, and
+    the form would report success having registered one of them.
+    """
+    payload = _form(
+        'form.teachers = [{name: "Rajesh Sharma"}, {name: "Rajesh Sharma"}, {name: "R@jesh  Sharma!"}];'
+        'form.rooms = [{name: "A", kind: "classroom", capacity: 9}];'
+        'form.groups = [{name: "G", size: 9}];'
+        'form.lessons = [{subject: "S", group: 0, teacher: 0, sessions: 1,'
+        ' duration_periods: 1, min_days: 1, room_kind: ""}];'
+        "console.log(JSON.stringify(formPayload()));", tmp_path
+    )
+    ids = [person["id"] for person in payload["people"]]
+
+    assert len(ids) == len(set(ids)) == 3, ids
+    assert all(id_.replace("_", "").isalnum() for id_ in ids), ids
+    assert [p["name"] for p in payload["people"]][:2] == ["Rajesh Sharma", "Rajesh Sharma"]
+
+
+@needs_node
+def test_a_lesson_whose_teacher_was_deleted_is_dropped_not_sent_with_a_dead_id(tmp_path):
+    """
+    The dropdowns hold INDICES, so removing a teacher shifts everything after
+    them. A row pointing past the end must be dropped here: sending it would
+    make the server refuse the whole institution with "activity names teacher
+    t_4, which is not in people" -- true, and baffling to somebody who deleted a
+    row five minutes ago.
+    """
+    payload = _form(
+        FILL + 'form.lessons.push({subject: "Orphan", group: 0, teacher: 9,'
+        ' sessions: 1, duration_periods: 1, min_days: 1, room_kind: ""});'
+        "console.log(JSON.stringify(formPayload()));", tmp_path
+    )
+    subjects = [a["subject"] for a in payload["activities"]]
+
+    assert "Orphan" not in subjects
+    assert len(subjects) == 5, "the valid lessons must survive the invalid one"
+
+
+@needs_node
+def test_blank_rows_are_left_out_rather_than_sent_as_empty_people(tmp_path):
+    """The form opens with one empty row of each kind, by design."""
+    payload = _form(
+        FILL + 'form.teachers.push({name: "   "}); form.rooms.push({name: "", kind: "x", capacity: 1});'
+        'form.groups.push({name: "", size: 1});'
+        'form.lessons.push({subject: "  ", group: 0, teacher: 0, sessions: 1,'
+        ' duration_periods: 1, min_days: 1, room_kind: ""});'
+        "console.log(JSON.stringify(formPayload()));", tmp_path
+    )
+
+    assert len(payload["people"]) == 2
+    assert len(payload["rooms"]) == 2
+    assert len(payload["groups"]) == 2
+    assert len(payload["activities"]) == 5
+
+
+@needs_node
+def test_the_browser_warns_about_the_kindergarten_that_cannot_fit(tmp_path):
+    """
+    The same arithmetic the server runs, in the browser, so the answer arrives
+    while the number that caused it is still on screen. Neelesh's original
+    kindergarten: 24 sessions, one room, a 20-period week.
+    """
+    report = _form(
+        'form.days = [{name: "Mon", periods: 4}, {name: "Tue", periods: 4},'
+        ' {name: "Wed", periods: 4}, {name: "Thu", periods: 4}, {name: "Fri", periods: 4}];'
+        'form.rooms = [{name: "The Room", kind: "classroom", capacity: 20}];'
+        'form.teachers = [{name: "A"}, {name: "B"}, {name: "C"}];'
+        'form.groups = [{name: "Butterflies", size: 20}, {name: "Caterpillars", size: 20}];'
+        'form.lessons = [{subject: "Story", group: 0, teacher: 0, sessions: 12,'
+        ' duration_periods: 1, min_days: 5, room_kind: ""},'
+        '{subject: "Music", group: 1, teacher: 1, sessions: 12, duration_periods: 1,'
+        ' min_days: 5, room_kind: ""}];'
+        "console.log(JSON.stringify(capacityOf()));", tmp_path
+    )
+
+    assert report["periods"] == 20 and report["demand"] == 24
+    assert any("more lessons than the rooms can hold" in text
+               for _cls, text in report["notes"]), report["notes"]
+
+
+@needs_node
+def test_a_sound_week_draws_no_warning_at_all(tmp_path):
+    """
+    As with the server's own capacity check: one that fires on a healthy school
+    teaches an admin to ignore it.
+    """
+    report = _form(FILL + "console.log(JSON.stringify(capacityOf()));", tmp_path)
+    assert report["notes"] == [], report["notes"]
+
+
+@needs_node
+def test_the_payload_the_form_builds_is_accepted_by_the_real_api(tmp_path):
+    """
+    THE ONE THAT COUNTS. Everything above checks the shape in JavaScript; this
+    hands the result to the actual server and requires a join code back. It then
+    generates, because an institution that registers and cannot be solved is
+    still a dead end for the person who typed it in.
+
+    THE BUDGET IS WRAPPED, NOT REQUESTED. `/solve` takes no budget in its body --
+    those are parameters of `run_pipeline`, defaulting to 10 and 20 seconds. I
+    first wrote this test passing them as JSON, which FastAPI silently ignored
+    while the solve ran the full production budget: 20 seconds for one test, and
+    the fifth time this suite has paid a production cost. Wrapping JobStore.submit
+    is how the rest of this file does it.
+    """
+    pytest.importorskip("fastapi")
+    pytest.importorskip("jwt")
+    from fastapi.testclient import TestClient
+
+    from api.jobs import JobStore
+    from api.main import AppState, create_app
+
+    institution = _form(FILL + "console.log(JSON.stringify(formPayload()));", tmp_path)
+
+    original = JobStore.submit
+
+    def quick(self, instance, **budgets):
+        return original(self, instance,
+                        **{"search_budget": 1.0, "anneal_budget": 0.3, **budgets})
+
+    JobStore.submit = quick
+    try:
+        client = TestClient(create_app(AppState(secret="z" * 32, password_iterations=1_000)))
+        created = client.post("/register/admin", json={
+            "name": "Anita Nair", "password": "a-long-enough-password",
+            "title": "principal", "teaches": False, "institution": institution,
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()["code"], "a join code is the whole point of registering"
+
+        head = {"Authorization": f"Bearer {created.json()['access_token']}"}
+        client.post("/window", json={"open": False}, headers=head)
+
+        started = client.post("/solve", headers=head)
+        assert started.status_code == 202, started.text
+
+        for _ in range(150):
+            poll = client.get(f"/solve/{started.json()['job_id']}", headers=head).json()
+            if poll.get("status") in ("done", "failed", "error"):
+                break
+            time.sleep(0.2)
+    finally:
+        JobStore.submit = original
+
+    assert poll["status"] == "done", poll
+    assert poll["placed"] == 22, poll
+    assert poll["hard_violations"] == 0, poll
