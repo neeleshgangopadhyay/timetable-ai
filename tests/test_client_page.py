@@ -27,6 +27,7 @@ short Saturday as free time somebody could schedule into, fails that sum.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import textwrap
@@ -37,10 +38,29 @@ import pytest
 
 PAGE = Path("web/client.html")
 NODE = shutil.which("node")
+
+# A SKIP THAT CANNOT HAPPEN WHERE IT MATTERS. These tests execute the page's own
+# JavaScript, so they need node, which the author's machine does not have -- and
+# a skip there is correct, because the alternative is a suite nobody can run.
+#
+# On CI it is the opposite. This project has already been bitten once by a green
+# badge over tests that never ran: tests/test_auth.py opened with
+# pytest.importorskip, fastapi was missing, and the ENTIRE authorisation suite
+# skipped as a single unit while the run exited 0. The eight tests below are the
+# only thing checking the grid arithmetic that an admin actually looks at, so on
+# CI their absence is made loud instead of quiet. GitHub's ubuntu-latest ships
+# node, and ci.yml installs it explicitly, so this failing means the runner
+# changed under us -- which is exactly the thing worth being told about.
+ON_CI = bool(os.environ.get("CI"))
+if NODE is None and ON_CI:
+    raise RuntimeError(
+        "node is not on PATH, so the page's JavaScript tests would silently "
+        "skip. On CI that is a failure, not a skip: see ci.yml's node step."
+    )
+
 needs_node = pytest.mark.skipif(
     NODE is None,
-    reason="node is absent; the page's own functions cannot be executed here. "
-           "These run in CI, whose runner ships node.",
+    reason="node is not installed; the page's JavaScript cannot be executed",
 )
 
 

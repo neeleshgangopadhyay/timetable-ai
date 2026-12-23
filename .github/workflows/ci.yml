@@ -31,6 +31,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
+      - name: Set up Node
+        # tests/test_client_page.py runs the page's own JavaScript under node to
+        # check the timetable grid's arithmetic. ubuntu-latest happens to ship
+        # node today, but "happens to" is how tests quietly stop running, so it
+        # is pinned here and the test file raises rather than skips when CI has
+        # no node.
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Install dependencies
         run: |
           python -m pip install -r requirements.txt
