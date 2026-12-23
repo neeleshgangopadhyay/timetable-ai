@@ -260,3 +260,129 @@ def test_an_empty_description_never_reaches_the_model():
     draft = draft_institution("   ", FakeChatClient([drafted()]))
     assert draft.usable is False
     assert draft.reply is None
+
+# --- 5. capacity, for every resource and not just the class ---------------
+#
+# FOUND BY A REAL KINDERGARTEN. The drafter checked whether a CLASS had more
+# lessons than its week holds and never asked the same of rooms or teachers, so a
+# description producing 24 sessions, one room and a 20-period week was reported
+# `usable` with four sessions that could never be placed.
+#
+# The week below is three days of four one-hour periods, so one period is one
+# atom and every number here is countable by hand: 12 atoms of teaching time.
+
+SMALL = {
+    "institution": {"name": "Arithmetic School", "type": "school"},
+    "grid": {"day_start": "09:00", "period_minutes": 60,
+             "days": [{"name": d, "periods": 4} for d in ("Mon", "Tue", "Wed")],
+             "breaks": []},
+    "people": [{"id": f"t{n}", "name": f"Teacher {n}", "roles": ["teacher"]}
+               for n in range(1, 9)],
+    "rooms": [{"id": "c1", "name": "Room 1", "kind": "classroom", "capacity": 30},
+              {"id": "c2", "name": "Room 2", "kind": "classroom", "capacity": 30},
+              {"id": "lab", "name": "Lab", "kind": "lab", "capacity": 30}],
+    "groups": [{"id": f"g{n}", "name": f"G{n}", "size": 20} for n in range(1, 5)],
+    "activities": [],
+}
+
+WEEK_ATOMS = 12
+
+
+def small(activities, rooms=None) -> dict:
+    payload = json.loads(json.dumps(SMALL))
+    payload["activities"] = activities
+    if rooms is not None:
+        payload["rooms"] = rooms
+    return payload
+
+
+def lessons(count, *, sessions, group="g1", teacher="t1", periods=1, kind=None):
+    out = []
+    for n in range(count):
+        item = {"id": f"x{n}", "subject": "Lesson",
+                "teacher": teacher if isinstance(teacher, str) else teacher[n],
+                "group": group if isinstance(group, str) else group[n],
+                "sessions": sessions, "duration_periods": periods}
+        if kind:
+            item["room_kind"] = kind
+        out.append(item)
+    return out
+
+
+def test_more_lessons_than_the_rooms_can_hold_is_refused():
+    """
+    The kindergarten case, reduced: 16 atoms of lessons, one room, 12 atoms of
+    week. Four can never be placed, and nothing before this noticed.
+    """
+    client = build(drafted(small(
+        lessons(4, sessions=4, group=[f"g{n}" for n in range(1, 5)],
+                teacher=[f"t{n}" for n in range(1, 5)]),
+        rooms=[{"id": "c1", "name": "Room 1", "kind": "classroom", "capacity": 30}],
+    )))
+    body = client.post("/setup/draft", json={"text": DESCRIPTION}).json()
+
+    assert body["usable"] is False
+    assert any("rooms can hold" in e for e in body["errors"]), body["errors"]
+    assert f"{WEEK_ATOMS} available" in " ".join(body["errors"])
+
+
+def test_lessons_needing_one_laboratory_are_counted_against_the_laboratories():
+    """
+    A week can have plenty of rooms in TOTAL and still be impossible when every
+    practical needs the single lab. Checking only the total would miss it.
+    """
+    client = build(drafted(small(
+        lessons(4, sessions=4, kind="lab",
+                group=[f"g{n}" for n in range(1, 5)],
+                teacher=[f"t{n}" for n in range(1, 5)]),
+    )))
+    body = client.post("/setup/draft", json={"text": DESCRIPTION}).json()
+
+    assert body["usable"] is False
+    assert any("labs cannot hold" in e for e in body["errors"]), body["errors"]
+
+
+def test_one_teacher_given_more_than_a_human_week_is_refused():
+    """
+    "Rajesh teaches maths to all six classes" is a sentence a model will
+    cheerfully turn into more hours than the week contains.
+    """
+    client = build(drafted(small(
+        lessons(4, sessions=4, teacher="t1",
+                group=[f"g{n}" for n in range(1, 5)]),
+    )))
+    body = client.post("/setup/draft", json={"text": DESCRIPTION}).json()
+
+    assert body["usable"] is False
+    assert any("Teacher 1 has more lessons" in e for e in body["errors"]), body["errors"]
+
+
+def test_rooms_that_are_nearly_full_warn_without_blocking_the_draft():
+    """A warning must never make a creatable institution uncreatable."""
+    client = build(drafted(small(
+        lessons(11, sessions=3,
+                group=[f"g{(n % 4) + 1}" for n in range(11)],
+                teacher=[f"t{(n % 8) + 1}" for n in range(11)]),
+    )))
+    body = client.post("/setup/draft", json={"text": DESCRIPTION}).json()
+
+    assert body["usable"] is True
+    assert any("% full across the week" in w for w in body["warnings"]), body["warnings"]
+
+
+def test_a_sound_institution_raises_none_of_the_capacity_complaints():
+    """
+    The half that matters as much as the catches: a week with room to spare must
+    not be refused. A capacity check that fires on a healthy school is worse than
+    none, because it teaches an admin to ignore it.
+    """
+    client = build(drafted(small(
+        lessons(4, sessions=2,
+                group=[f"g{n}" for n in range(1, 5)],
+                teacher=[f"t{n}" for n in range(1, 5)]),
+    )))
+    body = client.post("/setup/draft", json={"text": DESCRIPTION}).json()
+
+    assert body["usable"] is True
+    assert body["errors"] == []
+    assert body["warnings"] == []

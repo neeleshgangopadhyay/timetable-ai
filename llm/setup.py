@@ -215,6 +215,78 @@ def _check(payload: dict) -> tuple[list[str], list[str], dict]:
                 "may make the week impossible."
             )
 
+    # THE SAME ARITHMETIC, ONE RESOURCE OVER. The check above asks whether a
+    # CLASS has more lessons than its week holds. Rooms and teachers are bound by
+    # exactly the same ceiling and were not checked at all, which a real
+    # kindergarten found: 24 sessions all needing a room, one room, a 20-period
+    # week. Four could never be placed, and the draft was reported `usable`.
+    #
+    # Rooms are checked twice because they are TYPED. A week can have plenty of
+    # rooms in total and still be impossible if every practical needs the one
+    # laboratory, so demand is compared against supply per kind and then overall.
+    kinds: dict[str, int] = {}
+    for room in instance.rooms.values():
+        kinds[room.kind] = kinds.get(room.kind, 0) + 1
+
+    demand_by_kind: dict[str, int] = {}
+    total_room_demand = 0
+    for activity in instance.activities.values():
+        atoms = activity.sessions * activity.duration_atoms
+        total_room_demand += atoms
+        if activity.room_kind:
+            demand_by_kind[activity.room_kind] = (
+                demand_by_kind.get(activity.room_kind, 0) + atoms
+            )
+
+    for kind, needed in demand_by_kind.items():
+        supply = kinds.get(kind, 0) * available
+        if needed > supply:
+            errors.append(
+                f"the {kind}s cannot hold the lessons that require one "
+                f"({needed} units of teaching time against {supply} available "
+                f"across {kinds.get(kind, 0)} {kind}(s)). Add another {kind}, or "
+                "move some of those lessons to a different kind of room."
+            )
+
+    total_supply = len(instance.rooms) * available
+    if total_room_demand > total_supply:
+        errors.append(
+            f"there are more lessons than the rooms can hold ({total_room_demand} "
+            f"units of teaching time against {total_supply} available across "
+            f"{len(instance.rooms)} room(s)). No timetable can exist until there "
+            "are more rooms, a longer week, or fewer lessons."
+        )
+    elif total_supply and total_room_demand > total_supply * 0.9:
+        warnings.append(
+            f"the rooms are {round(100 * total_room_demand / total_supply)}% full "
+            f"across the week. Any fixed block or room closure may make it "
+            "impossible."
+        )
+
+    # A teacher cannot be in two places either, and a model given "Rajesh teaches
+    # maths to all six classes" will cheerfully exceed a human week.
+    per_teacher: dict[str, int] = {}
+    for activity in instance.activities.values():
+        if activity.teacher_id:
+            per_teacher[activity.teacher_id] = per_teacher.get(activity.teacher_id, 0) + (
+                activity.sessions * activity.duration_atoms
+            )
+    for person_id, needed in per_teacher.items():
+        person = instance.people.get(person_id)
+        who = person.name if person else person_id
+        if needed > available:
+            errors.append(
+                f"{who} has more lessons than the week holds ({needed} units of "
+                f"teaching time against {available} available). Share the subjects "
+                "with another teacher, or reduce them."
+            )
+        elif needed > available * 0.9:
+            warnings.append(
+                f"{who} is teaching {needed} of {available} units of teaching "
+                "time, so almost every period of their week. One day off may make "
+                "the timetable impossible."
+            )
+
     # A lab subject with no lab is a hard failure at solve time, so it is an
     # error here rather than a warning.
     kinds = {room.kind for room in instance.rooms.values()}
