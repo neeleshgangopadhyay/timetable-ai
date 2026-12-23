@@ -115,3 +115,78 @@ def test_api_auth_is_the_one_module_that_needs_a_dependency(without_third_party)
     """
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("api.auth")
+
+# --------------------------------------------------------------------------
+# a second project-wide invariant, for the same reason as the first
+# --------------------------------------------------------------------------
+#
+# NO FILE MAY HAND SOMEBODY A COMMAND THAT PRINTS A SECRET.
+#
+# This rule was written into the project's own notes after Session 10, where I
+# told Neelesh not to paste the generated JWT_SECRET into the chat and then gave
+# him `python -c "import secrets; print(...)"` to generate it. Terminal
+# scrollback is exactly what gets pasted into a chat, so the advice and the
+# command cancelled out and two live values ended up in the transcript.
+#
+# It stayed a note, and a note is a request. Three sessions later `api/auth.py`
+# was still handing out that command in an error message -- the project's own
+# standing rule, sitting unfixed in the code that handles the secret, because
+# nothing checked it. This is the same lesson as the "Friday" bug: an
+# instruction is a request, and only a check is a guarantee.
+
+from pathlib import Path     # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Where advice to a human can live: code, docs, deployment config, the page.
+ADVICE = sorted(
+    path
+    for pattern in ("*.py", "*.md", "*.yml", "*.yaml", "*.html", "*.txt")
+    for path in ROOT.rglob(pattern)
+    if ".git" not in path.parts
+    and "venv" not in path.parts
+    and "node_modules" not in path.parts
+    and path.name != Path(__file__).name          # this file names the pattern
+)
+
+
+def test_there_are_files_to_check_at_all():
+    """
+    Guards the guard. A glob that quietly matched nothing would make the test
+    below pass for ever while checking no file -- which is precisely the inert
+    check this module was written about.
+    """
+    assert len(ADVICE) > 30, f"only {len(ADVICE)} files matched; the glob is broken"
+    assert any(p.name == "auth.py" for p in ADVICE)
+    assert any(p.name == "README.md" for p in ADVICE)
+
+
+def test_no_file_tells_anyone_to_print_a_secret_to_a_terminal():
+    """
+    The specific shape that caused the leak: generating a secret and sending it
+    to stdout. Writing one into a git-ignored file is fine; displaying it is
+    not, because the next thing that happens to a terminal is a copy and paste.
+    """
+    offenders = []
+    for path in ADVICE:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            lowered = line.lower()
+            if "print(" not in lowered and "echo " not in lowered:
+                continue
+            if any(token in lowered for token in ("token_urlsafe", "token_hex",
+                                                 "jwt_secret", "llm_api_key",
+                                                 "secrets.token")):
+                # Writing to a file is the sanctioned route, even though the
+                # line mentions both a secret and a write.
+                if ".open(" in line or "write(" in line or ">>" in line:
+                    continue
+                offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+
+    assert not offenders, (
+        "these lines hand somebody a command that prints a secret:\n  "
+        + "\n  ".join(offenders)
+    )

@@ -78,8 +78,12 @@ def load_secret() -> str:
     if len(secret.encode("utf-8")) < MIN_SECRET_BYTES:
         raise AuthError(
             f"JWT_SECRET is {len(secret.encode('utf-8'))} bytes; at least "
-            f"{MIN_SECRET_BYTES} are needed for HS256. Generate one with "
-            "python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
+            f"{MIN_SECRET_BYTES} are needed for HS256. On the host, use its own "
+            "\"generate\" button for the variable. Locally, write one straight "
+            "into the git-ignored .env without displaying it:\n"
+            "  python -c \"import secrets,pathlib; "
+            "pathlib.Path('.env').open('a').write("
+            "f'JWT_SECRET={secrets.token_urlsafe(32)}\\n')\"",
             status_code=500,
         )
     return secret
