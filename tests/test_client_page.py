@@ -1,0 +1,440 @@
+"""
+The application page (Phase 11d).
+
+WHY THIS FILE EXISTS. `web/client.html` is the deliverable a visitor opens, and
+until now it had no automated tests at all. Both of Session 10's own bugs lived
+in exactly this kind of untested glue: a token budget sized for the wrong job,
+and a deployed host name hardcoded into the page.
+
+TWO KINDS OF TEST HERE, for one practical reason. The machine this project is
+developed on has `pip` blocked by Device Guard, so no JavaScript test runner can
+ever be installed on it. So:
+
+  * **Static checks** read the page as text and run anywhere. Every event
+    handler must have a function; every `el("id")` must name an element that
+    exists; every API path the page calls must be a route the API actually
+    serves. Those three catch the typo class of bug, which is most of them.
+
+  * **Behavioural checks** run the page's REAL functions under node against REAL
+    API output, and skip when node is absent. They run in CI, where the runner
+    ships node. Extracting the functions and executing them is not elegant, but
+    it tests the code that ships rather than a Python reimplementation of it --
+    and a reimplementation would have agreed with my mistakes.
+
+THE GRID IS CHECKED BY ACCOUNTING, not by eye: every slot in the week must be
+exactly one of booked, free, or closed. A grid that drops a lesson, or draws a
+short Saturday as free time somebody could schedule into, fails that sum.
+"""
+
+import json
+import shutil
+import subprocess
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+PAGE = Path("web/client.html")
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(
+    NODE is None,
+    reason="node is absent; the page's own functions cannot be executed here. "
+           "These run in CI, whose runner ships node.",
+)
+
+
+@pytest.fixture(scope="module")
+def html() -> str:
+    return PAGE.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# static: the typo class of bug
+# --------------------------------------------------------------------------
+
+
+def test_every_event_handler_names_a_function_that_exists(html):
+    """
+    A dangling `onclick` is a button that silently does nothing. This has
+    happened once already, when `addTeacher` was renamed to `addStaff`.
+    """
+    import re
+
+    defined = set(re.findall(r"(?:async )?function (\w+)\(", html))
+    called = set(re.findall(r'on(?:click|input)="(\w+)\(', html))
+    assert not (called - defined - {"location"}), (
+        f"handlers with no function: {sorted(called - defined - {'location'})}"
+    )
+
+
+def test_every_element_lookup_names_an_element_that_exists(html):
+    """
+    `el("typo")` returns null and the next line throws, taking every later
+    handler with it. Cheap to check, and it catches a rename that missed a spot.
+    """
+    import re
+
+    ids = set(re.findall(r'id="([a-z0-9-]+)"', html))
+    looked_up = set(re.findall(r'el\("([a-z0-9-]+)"\)', html))
+    assert not (looked_up - ids), f"el() on missing ids: {sorted(looked_up - ids)}"
+
+
+def test_every_api_path_the_page_calls_is_a_route_the_api_serves():
+    """
+    THE CROSS-CHECK WORTH HAVING. A mistyped path is a 404 at runtime and
+    nothing at build time. Comparing the page's calls against the app's own route
+    table catches a renamed route the day it is renamed, rather than the day
+    somebody clicks the button.
+
+    Built from `api.server.build_app`, not `create_app`: `/health` is registered
+    there, and the page calls it on every load to wake a sleeping instance. A
+    test against the wrong factory reports the page's most-used route as unknown.
+    """
+    pytest.importorskip("fastapi", reason="the route table needs FastAPI")
+    pytest.importorskip("jwt")
+    import re
+
+    from api.server import build_app
+
+    served = {r.path for r in build_app().routes if hasattr(r, "methods")}
+
+    page = PAGE.read_text(encoding="utf-8")
+    # Both call shapes: api("/window") and api(`/solve/${jobId}`). A template
+    # expression becomes {} so it can be compared against FastAPI's own
+    # {job_id} style without caring what the variable is called.
+    literal = set(re.findall(r'api\(\s*"(/[^"]*)"', page))
+    templated = {
+        re.sub(r"\$\{[^}]*\}", "{}", m)
+        for m in re.findall(r"api\(\s*`(/[^`]*)`", page)
+    }
+
+    # A templated call must match AT LEAST ONE served route. Two shapes exist and
+    # they are not the same:
+    #   /solve/${jobId}   -> the API serves a templated /solve/{job_id}
+    #   /register/${role} -> the API serves LITERAL /register/teacher and
+    #                        /register/student, because the roles differ in what
+    #                        they are allowed to send
+    # Comparing templates to templates matched the first and missed the second,
+    # which is why this is a pattern match rather than a string comparison.
+    def matches_something(path: str) -> bool:
+        pattern = re.compile("^" + re.escape(path).replace(r"\{\}", "[^/]+") + "$")
+        return any(pattern.match(re.sub(r"\{[^}]*\}", "placeholder", r))
+                   for r in served)
+
+    unknown = {p for p in literal if p not in served}
+    unknown |= {p for p in templated if not matches_something(p)}
+    assert not unknown, (
+        f"the page calls routes the API does not serve: {sorted(unknown)}. "
+        f"served: {sorted(served)}"
+    )
+
+
+def test_the_page_is_one_document_with_one_style_block_and_one_script(html):
+    assert html.lstrip().startswith("<!DOCTYPE html>")
+    assert html.count("<style") == 1
+    assert html.count("<script") == 1
+    assert "</html>" in html
+
+
+def test_no_credential_is_present_in_the_page(html):
+    for leak in ("gsk_", "sk-ant-", "sk-proj-", "LLM_API_KEY="):
+        assert leak not in html
+
+
+def test_the_api_base_is_a_build_time_placeholder_not_a_hardcoded_host(html):
+    """
+    Render appended a suffix because the plain name was taken. A host written
+    into the page would have sent the deployed copy to one that does not exist.
+    """
+    assert "__API_BASE__" in html
+    assert 'startsWith("__")' in html, "an unbuilt page would fetch the placeholder"
+    assert "https://timetable-ai.onrender.com" not in html, (
+        "a host is hardcoded again; it belongs in web/build.py --api"
+    )
+
+
+def test_a_sleeping_server_is_retried_rather_than_reported_as_broken(html):
+    """A minute of cold start shown as a failure is how a live deploy reads dead."""
+    assert "function wake(" in html
+    assert "Waking the server" in html
+
+
+# --------------------------------------------------------------------------
+# behavioural: the real functions, against real API output
+# --------------------------------------------------------------------------
+
+_HARNESS = """
+const fs = require("fs");
+const page = fs.readFileSync(%(page)s, "utf8");
+const pick = name => {
+  const i = page.indexOf("function " + name + "(");
+  if (i < 0) throw new Error("no such function: " + name);
+  let depth = 0, started = false;
+  for (let j = i; j < page.length; j++) {
+    if (page[j] === "{") { depth++; started = true; }
+    else if (page[j] === "}") { depth--; if (started && depth === 0) return page.slice(i, j + 1); }
+  }
+  throw new Error("unterminated function: " + name);
+};
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let institution = null;
+let roles = ["admin"];
+const vocab = () => ({ group: "Class", groups: "Classes", subject: "Subject",
+                       subjects: "Subjects", teacher: "Teacher" });
+eval(pick("hhmm"));
+eval(pick("plainList"));
+eval(pick("weekGrid"));
+const DATA = JSON.parse(fs.readFileSync(%(data)s, "utf8"));
+%(body)s
+"""
+
+
+def run_js(body: str, data: dict, tmp_path: Path) -> dict:
+    """Execute a snippet against the page's own functions and return its JSON."""
+    data_file = tmp_path / "data.json"
+    data_file.write_text(json.dumps(data), encoding="utf-8")
+    script = tmp_path / "driver.js"
+    script.write_text(
+        _HARNESS % {
+            "page": json.dumps(str(PAGE.resolve())),
+            "data": json.dumps(str(data_file)),
+            "body": textwrap.dedent(body),
+        },
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [NODE, str(script)], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def solved(days, activities, rooms=None):
+    """
+    A real institution, really solved, through the real API -- but with the
+    annealing budget cut to half a second.
+
+    THE PRODUCTION BUDGET IS 20 SECONDS, and these tests check what the grid
+    CONTAINS, not how good the timetable is. Paying it twice took this file from
+    2 seconds to 40. That is the fourth time this project has let a test suite
+    pay a production cost (PBKDF2 at 600,000 iterations, the annealing budget in
+    test_web.py, a solve per test in test_build.py, now this), and it is written
+    down as a recurring slip, so the budget is cut here rather than endured.
+
+    `JobStore.submit` already forwards **budgets to run_pipeline; the route
+    simply passes none. Wrapping it is enough, and production defaults are
+    untouched.
+    """
+    pytest.importorskip("fastapi")
+    pytest.importorskip("jwt")
+    from fastapi.testclient import TestClient
+
+    from api.jobs import JobStore
+    from api.main import AppState, create_app
+
+    original = JobStore.submit
+
+    def quick(self, instance, **budgets):
+        return original(self, instance,
+                        **{"search_budget": 2.0, "anneal_budget": 0.5, **budgets})
+
+    JobStore.submit = quick
+    try:
+        return _solve_through_the_api(
+            TestClient, AppState, create_app, days, activities, rooms
+        )
+    finally:
+        JobStore.submit = original
+
+
+def _solve_through_the_api(TestClient, AppState, create_app, days, activities, rooms):
+
+    institution = {
+        "institution": {"name": "Grid School", "type": "school"},
+        "grid": {"day_start": "08:30", "period_minutes": 40, "days": days,
+                 "breaks": [{"after_period": 2, "minutes": 20, "name": "Break"}]},
+        "people": [{"id": "t1", "name": "Rajesh Sharma", "roles": ["teacher"]},
+                   {"id": "t2", "name": "Meera Iyer", "roles": ["teacher"]}],
+        "rooms": rooms or [
+            {"id": "r1", "name": "Room 9A", "kind": "classroom", "capacity": 45},
+            {"id": "lab", "name": "Science Lab", "kind": "lab", "capacity": 30}],
+        "groups": [{"id": "g9", "name": "9A", "size": 40}],
+        "activities": activities,
+    }
+    client = TestClient(create_app(AppState(secret="x" * 32, password_iterations=1_000)))
+    admin = client.post("/register/admin", json={
+        "name": "Anita Nair", "password": "grid-school-2026",
+        "title": "principal", "institution": institution}).json()
+    headers = {"Authorization": f"Bearer {admin['access_token']}"}
+    client.post("/window", json={"open": False}, headers=headers)
+    started = client.post("/solve", headers=headers).json()
+    for _ in range(90):
+        poll = client.get(f"/solve/{started['job_id']}", headers=headers).json()
+        if poll.get("status") in ("done", "failed", "error"):
+            break
+        time.sleep(0.2)
+    assert poll["status"] == "done", poll
+    return {
+        "institution": client.get("/institution", headers=headers).json(),
+        "rows": client.get("/timetable", headers=headers).json()["rows"],
+    }
+
+
+@pytest.fixture(scope="module")
+def plain_week():
+    return solved(
+        [{"name": d, "periods": 6} for d in ("Mon", "Tue", "Wed", "Thu", "Fri")],
+        [{"id": "m", "subject": "Mathematics", "teacher": "t1", "group": "g9",
+          "sessions": 5, "duration_periods": 1, "min_days": 3}],
+    )
+
+
+@pytest.fixture(scope="module")
+def ragged_week():
+    """A short Saturday and two double practicals: what a grid gets wrong."""
+    return solved(
+        [{"name": d, "periods": 6} for d in ("Mon", "Tue", "Wed", "Thu", "Fri")]
+        + [{"name": "Sat", "periods": 3}],
+        [{"id": "m", "subject": "Mathematics", "teacher": "t1", "group": "g9",
+          "sessions": 5, "duration_periods": 1, "min_days": 3},
+         {"id": "p", "subject": "Science practical", "teacher": "t2", "group": "g9",
+          "sessions": 2, "duration_periods": 2, "room_kind": "lab"}],
+    )
+
+
+ACCOUNTING = """
+institution = DATA.institution;
+const html = weekGrid(DATA.rows);
+const body = html.slice(0, html.indexOf('class="legend"'));
+const count = re => (body.match(re) || []).length;
+const spans = [...body.matchAll(/rowspan="(\\d+)"/g)].map(m => +m[1]);
+const booked = count(/class="sub"/g) + spans.reduce((n, s) => n + (s - 1), 0);
+console.log(JSON.stringify({
+  lessons: count(/class="sub"/g),
+  booked,
+  free: count(/class="free"/g),
+  closed: count(/class="closed"/g),
+  spans,
+  slots: institution.days.reduce((n, d) => n + d.periods, 0),
+  breaks: count(/class="brk"/g),
+  headers: [...body.matchAll(/<th>(\\w+)<\\/th>/g)].map(m => m[1]),
+}));
+"""
+
+
+@needs_node
+def test_every_slot_is_booked_free_or_closed_and_nothing_is_lost(plain_week, tmp_path):
+    """
+    THE LOAD-BEARING TEST. A grid that drops a lesson still looks like a
+    timetable. This one adds up.
+    """
+    got = run_js(ACCOUNTING, plain_week, tmp_path)
+    assert got["lessons"] == len(plain_week["rows"])
+    assert got["booked"] + got["free"] == got["slots"]
+    assert got["closed"] == 0, "no day is short in this week"
+
+
+@needs_node
+def test_a_short_day_is_drawn_as_closed_rather_than_free(ragged_week, tmp_path):
+    """
+    Free means schedulable. Saturday's missing periods are not, and drawing them
+    the same would invite somebody to put a lesson where the school is shut.
+    """
+    got = run_js(ACCOUNTING, ragged_week, tmp_path)
+    days = ragged_week["institution"]["days"]
+    longest = max(d["periods"] for d in days)
+    expected_closed = sum(longest - d["periods"] for d in days)
+
+    assert got["closed"] == expected_closed
+    assert got["booked"] + got["free"] == got["slots"]
+
+
+@needs_node
+def test_a_double_period_is_one_cell_spanning_two_rows(ragged_week, tmp_path):
+    """Not two cells: a two-period practical is one lesson, in one room, once."""
+    got = run_js(ACCOUNTING, ragged_week, tmp_path)
+    assert got["spans"], "no rowspan, so a double period was drawn twice or halved"
+    assert all(s == 2 for s in got["spans"]), got["spans"]
+    assert got["lessons"] == len(ragged_week["rows"])
+
+
+@needs_node
+def test_the_days_appear_as_columns_in_the_institutions_own_order(ragged_week, tmp_path):
+    got = run_js(ACCOUNTING, ragged_week, tmp_path)
+    # The first header is the corner cell above the time column.
+    assert got["headers"][0] == "Time"
+    assert got["headers"][1:7] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+
+@needs_node
+def test_the_break_is_drawn_as_its_own_band(plain_week, tmp_path):
+    got = run_js(ACCOUNTING, plain_week, tmp_path)
+    assert got["breaks"] == 1, "one break was configured; the grid drew " \
+                               f"{got['breaks']}"
+
+
+@needs_node
+def test_a_subject_name_containing_markup_is_escaped(plain_week, tmp_path):
+    """
+    An institution is described by a user, and a subject called
+    `<script>` must render as text. The schema does not forbid it, so the page
+    must not trust it.
+    """
+    data = json.loads(json.dumps(plain_week))
+    data["rows"][0]["subject"] = '<script>alert(1)</script>'
+    data["rows"][0]["room"] = '<img src=x onerror=alert(2)>'
+    got = run_js(
+        """
+        institution = DATA.institution;
+        const html = weekGrid(DATA.rows);
+        console.log(JSON.stringify({
+          raw_script: html.includes("<script>alert"),
+          raw_img: html.includes("<img src=x"),
+          escaped: html.includes("&lt;script&gt;"),
+        }));
+        """,
+        data, tmp_path,
+    )
+    assert got["raw_script"] is False
+    assert got["raw_img"] is False
+    assert got["escaped"] is True
+
+
+@needs_node
+def test_without_the_weeks_shape_it_falls_back_to_a_readable_list(plain_week, tmp_path):
+    """
+    `/institution` can fail while `/timetable` succeeds. Showing nothing would be
+    worse than showing a list, and the fallback says which it is.
+    """
+    got = run_js(
+        """
+        institution = null;
+        const html = weekGrid(DATA.rows);
+        console.log(JSON.stringify({
+          warns: html.includes("can only be listed"),
+          has_rows: (html.match(/<tr>/g) || []).length,
+          no_grid: !html.includes("weekwrap"),
+        }));
+        """,
+        plain_week, tmp_path,
+    )
+    assert got["warns"] is True
+    assert got["no_grid"] is True
+    assert got["has_rows"] >= len(plain_week["rows"])
+
+
+@needs_node
+def test_clock_times_are_parsed_as_minutes(tmp_path):
+    """The arithmetic a double period's span is computed from."""
+    got = run_js(
+        """
+        console.log(JSON.stringify({
+          morning: hhmm("08:30"), noon: hhmm("12:00"),
+          midnight: hhmm("00:00"), junk: hhmm("")
+        }));
+        """,
+        {}, tmp_path,
+    )
+    assert got == {"morning": 510, "noon": 720, "midnight": 0, "junk": 0}
