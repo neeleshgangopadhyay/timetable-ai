@@ -174,9 +174,26 @@ def summarise(rows: list[Row]) -> str:
     cuts = [r.cut_percent for r in complete if r.search_cost > 0]
     regressions = [r.instance for r in reported if r.final_cost > r.search_cost]
 
+    # ----------------------------------------------------------------------
+    # Name only the instances ACTUALLY held back. Printing the whole
+    # NOT_REPORTED set regardless announced "excluded: comp11, comp15" on
+    # a directory containing neither -- a line stating a fact that was not
+    # true of that run, which is this project's own recurring slip wearing
+    # the harness's clothes. On the real ITC directory both are present, so
+    # the published figures are unchanged.
+    # Derived from the row's OWN predicate, not from a second rule written here.
+    # My first version matched NOT_REPORTED by prefix, which would also have held
+    # back a "comp110" -- the same rule written twice, differently, which is how
+    # the period-versus-atom adjacency bug reached two files.
+    held_back = sorted(r.instance for r in rows if not r.reported)
+
     lines = [
-        f"reported instances       {len(reported)}  "
-        f"(excluded: {', '.join(sorted(NOT_REPORTED))})",
+        # The parenthesised + is NOT decoration. Written without it, the two
+        # f-strings are implicitly concatenated and the conditional binds across
+        # BOTH -- so with nothing held back the entire "reported instances" line
+        # disappeared rather than just its parenthetical. Found by running it.
+        f"reported instances      {len(reported)}"
+        + (f"  (excluded: {', '.join(held_back)})" if held_back else ""),
         f"complete timetables      {len(complete)} / {len(reported)}",
         f"mean soft-cost cut       {sum(cuts)/len(cuts):.1f}%" if cuts else "",
         f"best cut                 {max(cuts):.1f}%" if cuts else "",
