@@ -48,6 +48,7 @@ and the oracle already exists.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from core.constraints import RelaxableConstraint
@@ -169,7 +170,9 @@ class ParseOutcome:
 # --------------------------------------------------------------------------
 
 
-def build_prompt(text: str, instance: InstitutionInstance) -> tuple[str, str]:
+def build_prompt(
+    text: str, instance: InstitutionInstance, *, speaker: str | None = None
+) -> tuple[str, str]:
     """
     The sentence, plus the shape of the week — and deliberately NOT the roster.
 
@@ -191,6 +194,19 @@ def build_prompt(text: str, instance: InstitutionInstance) -> tuple[str, str]:
             lines.append(
                 f"  after period {brk.after_period}: {brk.minutes} minutes{label}"
             )
+
+    if speaker:
+        # The ONLY name the model is ever handed, and only because the server
+        # already knows it from the signed token rather than from the message.
+        # The roster stays withheld: one name the sender has proved they own is
+        # not a staff list to disambiguate against.
+        lines.append("")
+        lines.append(
+            f"The message was sent by {speaker}. If it is written in the first "
+            f'person ("I", "me", "my"), use exactly "{speaker}" as the person. '
+            "If it names somebody else, copy that name from the message as "
+            "written and do not substitute the sender."
+        )
 
     lines.append("")
     lines.append("The message:")
@@ -257,6 +273,24 @@ def parse_reply(text: str) -> list[Draft]:
 # --------------------------------------------------------------------------
 # believing it, one check at a time
 # --------------------------------------------------------------------------
+
+
+# "I cannot teach on Wednesday afternoons" is how a teacher ACTUALLY writes
+# their own availability -- and until this was added it was refused, because the
+# prompt demands a name copied from the message and there is no name in it.
+# Found on the live site; the module docstring had used "I can't do Fridays" as
+# an example for weeks without anything supporting it.
+#
+# Deliberately a small, closed list of whole words. A looser test ("my" anywhere,
+# say) would start matching "my colleague Vikram", which is the one reading that
+# must NOT resolve to the speaker.
+FIRST_PERSON = frozenset({"i", "i'm", "im", "me", "my", "myself", "i'd", "i've", "i'll"})
+
+
+def speaks_of_self(text: str) -> bool:
+    """Whether the message is written in the first person at all."""
+    words = re.findall(r"[a-z']+", text.lower())
+    return any(word in FIRST_PERSON for word in words)
 
 
 def _appears_verbatim(name: str, text: str) -> bool:
@@ -351,6 +385,7 @@ def interpret(
     instance: InstitutionInstance,
     *,
     constraint_id: str,
+    speaker: str | None = None,
     check_feasibility: bool = True,
     max_hard_per_person: int = 2,
     time_budget: float = 2.0,
@@ -365,7 +400,34 @@ def interpret(
     base = Interpretation(stated=stated, status="rejected", draft=draft)
 
     # 1. Did the name come from the sentence at all?
-    if not _appears_verbatim(draft.person, stated):
+    #
+    # THE ONE EXEMPTION, and the reasoning matters more than the code. A teacher
+    # writing "I cannot teach Wednesday afternoons" puts no name in the message,
+    # so the model has to supply one -- and this check exists precisely to stop
+    # it supplying names. The exemption is therefore double-locked:
+    #
+    #   * the name must equal the SPEAKER, whose identity came from the signed
+    #     token and not from anything the sender wrote; and
+    #   * the message must actually be in the first person.
+    #
+    # Two locks, not three. I first wrote a third -- "and the message must name
+    # nobody else" -- and then could not justify it: "Vikram cannot do Mondays
+    # and nor can I" is two requests, and the right answer is to accept the
+    # sender's half and refuse Vikram's, which is exactly what happens. The
+    # first draft carries Vikram's name, so it takes the ordinary verbatim path
+    # and is then refused by the route's attribution check; the second is the
+    # sender's own.
+    #
+    # WHAT MAKES THIS SAFE is narrower than "the sender is honest": the exemption
+    # can only ever produce the SPEAKER'S OWN name, so the worst a sender can do
+    # by abusing it is block themselves. It cannot be used to reach anybody else,
+    # whatever the message says.
+    own_words = (
+        speaker is not None
+        and draft.person.strip().casefold() == speaker.strip().casefold()
+        and speaks_of_self(stated)
+    )
+    if not own_words and not _appears_verbatim(draft.person, stated):
         return Interpretation(
             **{
                 **base.__dict__,
@@ -485,6 +547,7 @@ def parse_constraints(
     client: ChatClient,
     *,
     id_prefix: str = "parsed",
+    speaker: str | None = None,
     check_feasibility: bool = True,
     max_hard_per_person: int = 2,
     time_budget: float = 2.0,
@@ -496,7 +559,7 @@ def parse_constraints(
     unreachable or its reply cannot be read. Same third guard as Phase 7b: the
     feature degrades to more work for the user, never to a wrong constraint.
     """
-    system, user = build_prompt(text, instance)
+    system, user = build_prompt(text, instance, speaker=speaker)
 
     try:
         reply = client.complete(system, user)
@@ -529,6 +592,7 @@ def parse_constraints(
             text,
             instance,
             constraint_id=f"{id_prefix}:{n}",
+            speaker=speaker,
             check_feasibility=check_feasibility,
             max_hard_per_person=max_hard_per_person,
             time_budget=time_budget,

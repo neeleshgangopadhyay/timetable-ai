@@ -688,11 +688,22 @@ def create_app(state: AppState) -> FastAPI:
                 ),
             )
 
+        # THE SENDER'S OWN NAME, taken from the signed token and never from the
+        # message. Without it "I cannot teach Wednesday afternoons" -- which is
+        # how a teacher actually writes their own availability -- was refused,
+        # because the parser requires a name copied from the message and there is
+        # no name in that sentence.
+        #
+        # This hands the model exactly ONE name: the sender's, which they have
+        # already proved they own. The roster stays withheld, so the model still
+        # cannot disambiguate a colleague's name on its own.
+        me = tenant.institution.people.get(principal.person_id)
         outcome = parse_constraints(
             body.text,
             tenant.institution,
             store.client,
             id_prefix=f"req-{principal.person_id}",
+            speaker=me.name if me else None,
         )
 
         # ATTRIBUTION. A teacher may only submit their OWN availability. The

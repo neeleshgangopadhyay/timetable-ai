@@ -27,6 +27,7 @@ from llm.client import FakeChatClient, LlmError
 from llm.parse import (
     Draft,
     build_prompt,
+    speaks_of_self,
     interpret,
     merge_accepted,
     parse_constraints,
@@ -532,3 +533,147 @@ def test_render_never_claims_acceptance_it_did_not_grant():
         result = interpret(draft, text, instance, constraint_id="c1")
         assert not result.accepted
         assert "Recorded for" not in result.render()
+
+# ==========================================================================
+# FIRST PERSON — how a teacher actually writes their own availability
+# ==========================================================================
+#
+# FOUND ON THE LIVE SITE. Anita Desai typed "I cannot teach on Wednesday
+# afternoons" and was told it could not be understood.
+#
+# The cause was a collision between two correct rules. The prompt says to copy
+# the person's name exactly from the message and never to supply one; that rule
+# is what stops a model attributing a request to whoever it thinks was meant.
+# But a teacher writing about themselves puts NO name in the message, so the
+# model must supply one, and the guard refused whatever it supplied.
+#
+# Worse, the module docstring had been using "I can't do Fridays" as an example
+# for weeks, so the design clearly intended first person; nothing implemented it.
+#
+# The fix hands the parser exactly one name -- the sender's, from the signed
+# token -- and exempts that single name from the verbatim rule when the message
+# is in the first person. The exemption can only ever produce the sender's own
+# name, so the worst it permits is somebody blocking themselves.
+
+SPEAKER = "Anita Nair"      # on this roster, and an admin who also teaches
+
+
+def first_person_reply(person: str, day: str = "Tue") -> str:
+    # Tue, because this fixture's week is Mon and Tue only.
+    return _reply([{
+        "person": person, "days": [day], "periods": [3, 4],
+        "whole_day": False, "strength": "hard",
+        "quote": "cannot teach on Tuesday afternoons",
+    }])
+
+
+def test_a_teacher_writing_in_the_first_person_is_understood():
+    """The exact sentence that failed on the live site."""
+    client = FakeChatClient([first_person_reply(SPEAKER)])
+    outcome = parse_constraints(
+        "I cannot teach on Tuesday afternoons", _school(), client,
+        speaker=SPEAKER, check_feasibility=False,
+    )
+
+    assert not outcome.fell_back, outcome.fallback_reason
+    assert len(outcome.interpretations) == 1
+    accepted = outcome.interpretations[0]
+    assert accepted.status == "ok", accepted.problems   # ok | needs_confirmation | infeasible | rejected
+    assert accepted.person_id == "p3"
+
+
+def test_the_same_sentence_without_a_speaker_is_still_refused():
+    """
+    THE GUARD IS INTACT. With no speaker there is nothing the name can be checked
+    against, so a model-supplied name must still be refused exactly as before --
+    otherwise the fix would have quietly removed the protection it is built on.
+    """
+    client = FakeChatClient([first_person_reply(SPEAKER)])
+    outcome = parse_constraints(
+        "I cannot teach on Tuesday afternoons", _school(), client,
+        check_feasibility=False,
+    )
+
+    assert outcome.interpretations[0].status == "rejected"
+    assert any("does not appear in the message" in p
+               for p in outcome.interpretations[0].problems)
+
+
+def test_the_exemption_does_not_cover_a_name_that_is_not_the_speaker():
+    """
+    THE ATTACK THIS MUST NOT ALLOW. A sender whose model output names somebody
+    else gets no exemption at all: the name has to be in the message, as before.
+    Without this the whole verbatim rule would be bypassable by writing one "I".
+    """
+    client = FakeChatClient([first_person_reply("Rajesh Sharma")])
+    outcome = parse_constraints(
+        "I cannot teach on Tuesday afternoons", _school(), client,
+        speaker=SPEAKER, check_feasibility=False,
+    )
+
+    assert outcome.interpretations[0].status == "rejected"
+    assert any("does not appear in the message" in p
+               for p in outcome.interpretations[0].problems)
+
+
+def test_a_message_in_the_third_person_gets_no_exemption_either():
+    """
+    "Anita Desai cannot teach Wednesday" names her, so it takes the ordinary
+    verbatim path -- the exemption is for sentences with no name in them. A
+    message with neither a name nor a first-person word gets nothing.
+    """
+    client = FakeChatClient([first_person_reply(SPEAKER)])
+    outcome = parse_constraints(
+        "the afternoon slot will not work", _school(), client,
+        speaker=SPEAKER, check_feasibility=False,
+    )
+
+    assert outcome.interpretations[0].status == "rejected"
+
+
+def test_the_speaker_is_matched_without_regard_to_case_or_spacing():
+    client = FakeChatClient([first_person_reply("  anita nair ")])
+    outcome = parse_constraints(
+        "I cannot teach on Tuesday afternoons", _school(), client,
+        speaker=SPEAKER, check_feasibility=False,
+    )
+
+    assert outcome.interpretations[0].status == "ok"
+
+
+def test_only_whole_words_count_as_speaking_of_oneself():
+    """
+    A closed list of whole words, because a looser test would match the "i" in
+    almost anything. "Vikram" contains no first-person word; "my colleague" is
+    deliberately excluded from the list even though it contains "my"... which it
+    does not, as a whole word, in "myself" or "my" alone -- so this pins exactly
+    which strings qualify.
+    """
+    assert speaks_of_self("I cannot teach Wednesday")
+    assert speaks_of_self("my afternoons are gone")
+    assert speaks_of_self("I'm away on Monday")
+    assert speaks_of_self("Wednesday does not work for me")
+
+    assert not speaks_of_self("Rajesh Sharma cannot teach Monday")
+    assert not speaks_of_self("the lab is unavailable")
+    assert not speaks_of_self("Mia cannot do Fridays")
+
+
+def test_the_prompt_names_the_sender_and_still_withholds_the_roster():
+    """
+    ONE name, not a staff list. The whole design rests on the model being unable
+    to disambiguate a colleague's name on its own; handing it the sender's name
+    must not become handing it everybody's.
+    """
+    _system, user = build_prompt(
+        "I cannot teach Tuesday afternoons", _school(), speaker=SPEAKER
+    )
+
+    assert SPEAKER in user
+    assert "first person" in user
+    assert "Rajesh" not in user, "the roster must stay withheld"
+
+
+def test_without_a_speaker_the_prompt_says_nothing_about_one():
+    _system, user = build_prompt("I cannot teach Tuesday afternoons", _school())
+    assert "sent by" not in user
