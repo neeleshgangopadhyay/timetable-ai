@@ -660,10 +660,23 @@ function openForm() {
       el("f-start").value = kept.start || vocab().start;
       el("f-mins").value = kept.mins || vocab().periodMinutes;
       paintForm();
-      note("f-msg", "warn",
-        "<strong>Picked up where you left off.</strong> What you typed before is "
-        + 'still here. <a onclick="startOver()">Start from scratch</a> if you would '
-        + "rather begin again.");
+      // A REAL BUTTON, NOT A LINK IN A SENTENCE. Somebody who has just lost a
+      // form once will read this banner carefully, and "start again" is a
+      // destructive choice -- it should look like a control you press on
+      // purpose, not like a word that happens to be clickable.
+      el("f-msg").innerHTML = `
+        <div class="note warn" style="display:flex;flex-wrap:wrap;align-items:center;
+             gap:12px;justify-content:space-between">
+          <div style="flex:1 1 260px">
+            <strong>Picked up where you left off.</strong>
+            Everything you typed${when(kept.saved_at)} is still here &mdash;
+            your password is not, so you will need to type that again.
+          </div>
+          <div class="row" style="flex:0 0 auto;margin:0">
+            <button class="ghost small" type="button" onclick="askStartOver()">
+              Start from scratch</button>
+          </div>
+        </div>`;
       return;
     }
     form = blankForm();
@@ -1343,10 +1356,22 @@ let form = null;
 // three identity fields are cheap to retype; the school is not.
 const KEEP = "timetable-ai:form";
 
+function when(stamp) {
+  // Plain and local. "2 hours ago" needs a unit table and a tick; the clock
+  // time somebody typed at is the thing they actually recognise.
+  if (!stamp) return "";
+  const at = new Date(stamp);
+  if (Number.isNaN(at.getTime())) return "";
+  const today = new Date().toDateString() === at.toDateString();
+  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return today ? ` at ${clock}` : ` on ${at.toLocaleDateString()} at ${clock}`;
+}
+
 function keepForm() {
   try {
     localStorage.setItem(KEEP, JSON.stringify({
       kind,
+      saved_at: Date.now(),
       institution: el("f-inst").value,
       start: el("f-start").value,
       mins: el("f-mins").value,
@@ -1369,6 +1394,32 @@ function keptForm() {
 
 function forgetForm() {
   try { localStorage.removeItem(KEEP); } catch (_) { /* nothing to undo */ }
+}
+
+function askStartOver() {
+  // A SECOND PRESS, NOT A BROWSER DIALOG. Clearing cannot be undone, so one
+  // stray click should not do it -- but a native confirm() box stops the whole
+  // page and looks like something has gone wrong. Asking in place keeps the
+  // form visible behind the question, and the safe choice is the one that
+  // reads as a plain button.
+  el("f-msg").innerHTML = `
+    <div class="note warn" style="display:flex;flex-wrap:wrap;align-items:center;
+         gap:12px;justify-content:space-between">
+      <div style="flex:1 1 260px">
+        <strong>Clear everything and begin again?</strong>
+        The school you have typed in will be gone, and there is no undo.
+      </div>
+      <div class="row" style="flex:0 0 auto;margin:0">
+        <button class="ghost small" type="button" onclick="startOver()">
+          Yes, clear it</button>
+        <button class="small" type="button" onclick="keepWhatIsThere()">
+          Keep it</button>
+      </div>
+    </div>`;
+}
+
+function keepWhatIsThere() {
+  el("f-msg").innerHTML = "";
 }
 
 function startOver() {

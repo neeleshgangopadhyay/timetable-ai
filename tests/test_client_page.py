@@ -820,6 +820,21 @@ def _function_body(name: str) -> str:
     raise AssertionError(f"unterminated function: {name}")
 
 
+def _code_of(name: str) -> str:
+    """
+    A function's source with its `//` comments removed.
+
+    Needed because a test asserting "confirm( is not in this function" matched
+    the COMMENT explaining why confirm() was avoided. The prose that documents
+    a decision will often name the thing the decision rejects, so a test about
+    what the code does has to read the code.
+    """
+    return "\n".join(
+        line.split("//")[0] if "//" in line and not line.strip().startswith("*") else line
+        for line in _function_body(name).splitlines()
+    )
+
+
 def _div_span(html: str, div_id: str) -> tuple[int, int]:
     """Character span of a <div id="..."> and its matching close tag."""
     start = html.index(f'<div id="{div_id}"')
@@ -967,8 +982,48 @@ def test_a_restored_form_offers_a_way_to_start_again():
     than an empty one.
     """
     body = _function_body("openForm")
-    assert "startOver()" in body
     assert "keptForm()" in body
+    assert "askStartOver()" in body, "the banner must offer a way out"
 
     html = PAGE.read_text(encoding="utf-8")
-    assert "function startOver()" in html
+    for name in ("askStartOver", "startOver", "keepWhatIsThere"):
+        assert f"function {name}()" in html, name
+
+
+def test_clearing_the_form_takes_two_presses_and_no_browser_dialog():
+    """
+    Clearing cannot be undone, so one stray click must not do it. A native
+    confirm() would stop the whole page and read as something having gone
+    wrong, so the question is asked in place -- with the SAFE choice as the
+    solid button and the destructive one as the quiet ghost, not the reverse.
+    """
+    ask = _function_body("askStartOver")
+    code = _code_of("askStartOver")
+
+    assert "confirm(" not in code and "alert(" not in code
+    assert "no undo" in ask, "the consequence must be stated, not implied"
+    assert 'onclick="startOver()"' in ask
+    assert 'onclick="keepWhatIsThere()"' in ask
+
+    clear = ask.index('onclick="startOver()"')
+    keep = ask.index('onclick="keepWhatIsThere()"')
+    assert clear < keep, "the keep button comes last, nearest the thumb"
+    assert 'class="ghost small" type="button" onclick="startOver()"' in ask, (
+        "the destructive choice must be the quiet one"
+    )
+
+
+def test_the_restored_banner_says_when_it_was_kept_and_what_is_missing():
+    """
+    Two facts somebody needs on sight: that this is THEIR typing and not a
+    stranger's, and that the password is not part of it -- otherwise they press
+    Create, get told the password is too short, and cannot see why.
+    """
+    body = _function_body("openForm")
+
+    assert "when(kept.saved_at)" in body
+    assert "password is not" in body
+
+    stamp = _function_body("when")
+    assert "toLocaleTimeString" in stamp
+    assert "Number.isNaN" in stamp, "a corrupted timestamp must not print Invalid Date"
