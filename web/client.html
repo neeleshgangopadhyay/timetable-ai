@@ -346,7 +346,8 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
     <h3>1 &middot; The institution</h3>
     <div class="row">
       <div style="flex:1 1 260px"><label for="f-inst">What is it called?</label>
-        <input id="f-inst" placeholder="Rosewood Secondary School"></div>
+        <input id="f-inst" placeholder="Rosewood Secondary School"
+               oninput="keepForm()"></div>
     </div>
     <p class="small muted" style="margin:2px 0 10px">The kind was chosen above,
       and it sets the wording and the sensible defaults below.</p>
@@ -354,9 +355,11 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
     <h3>2 &middot; The week</h3>
     <div class="row">
       <div style="flex:0 1 150px"><label for="f-start">First period starts</label>
-        <input id="f-start" value="08:30" placeholder="08:30"></div>
+        <input id="f-start" value="08:30" placeholder="08:30"
+               oninput="keepForm()"></div>
       <div style="flex:0 1 150px"><label for="f-mins">A period lasts</label>
-        <input id="f-mins" type="number" min="5" max="240" value="40"></div>
+        <input id="f-mins" type="number" min="5" max="240" value="40"
+               oninput="keepForm()"></div>
     </div>
     <p class="small muted" style="margin:2px 0 10px">Minutes. Every break below
       must divide evenly into this, or the week cannot be laid out.</p>
@@ -1647,7 +1650,15 @@ function capacityOf() {
 }
 
 function paintCapacity() {
-  keepForm();     // every edit passes through here, by both paint paths
+  // Every edit to the form's STATE reaches here, by both paint paths. The three
+  // fields above the tables -- the institution's name, the start time and the
+  // period length -- are not in that state; they are read off the page when a
+  // save happens. So they carry their own oninput="keepForm()", because without
+  // it they were saved only incidentally, whenever the next row happened to
+  // change. Typing a name and reloading lost the name; typing a name and then a
+  // teacher kept both. Found on the live site, and the comment that used to sit
+  // on this line claimed otherwise.
+  keepForm();
   const { periods, demand, rooms, notes } = capacityOf();
   const head = `<p class="small muted" style="margin:0 0 6px">
     ${demand} periods of teaching to place, ${periods} periods in the week,

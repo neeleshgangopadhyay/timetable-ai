@@ -493,6 +493,13 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
 
 // The page reads its own inputs, so they need to exist. Values are set by the
 // test through FIELDS, which is what a person typing would produce.
+const store = {};
+const localStorage = {
+  getItem: k => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: k => { delete store[k]; },
+};
+const KEEP = "timetable-ai:form";
 const FIELDS = %(fields)s;
 const el = id => ({
   get value() { return FIELDS[id] === undefined ? "" : String(FIELDS[id]); },
@@ -511,6 +518,8 @@ const KIND_SHAPES = {
 const vocab = () => KIND_SHAPES[kind];
 
 eval(pick("blankForm"));
+eval(pick("keepForm"));
+eval(pick("keptForm"));
 eval(pick("slug"));
 eval(pick("capacityOf"));
 eval(pick("formPayload"));
@@ -1054,3 +1063,56 @@ def test_the_restore_banner_is_above_the_form_and_not_below_the_button():
 
     for name in ("openForm", "askStartOver", "keepWhatIsThere"):
         assert '"f-restore"' in _function_body(name), name
+
+def test_every_field_the_save_reads_can_actually_trigger_a_save():
+    """
+    FOUND ON THE LIVE SITE. keepForm() reads the institution's name, the start
+    time and the period length straight off the page, but it only RAN from
+    paintCapacity() -- which fires when a table row changes. Those three inputs
+    had no handler at all, so they were saved only incidentally, whenever the
+    next row happened to change.
+
+    Typing a name and reloading lost the name. Typing a name and then a teacher
+    kept both. Which is the worst kind of bug: it works whenever you test it in
+    a hurry, and fails for the person who fills the form in the order the form
+    is laid out -- top to bottom.
+
+    This is the general version, derived from what keepForm() reads rather than
+    from a list written here, so a fourth field added later cannot repeat it.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+    read = set(re.findall(r'el\("(f-[a-z-]+)"\)\.value', _function_body("keepForm")))
+    assert read, "keepForm reads no page fields; this test is inert"
+
+    for field in sorted(read):
+        pattern = re.compile(r'<input id="' + re.escape(field) + r'"[^>]*>', re.S)
+        tag = pattern.search(html)
+        assert tag, f"no input element for {field}"
+        assert "keepForm()" in tag.group(0), (
+            f'{field} is saved by keepForm() but cannot trigger it: typing in it '
+            "and reloading would lose what was typed"
+        )
+
+
+@needs_node
+def test_a_name_typed_and_nothing_else_survives_a_reload(tmp_path):
+    """
+    The exact sequence that failed: type into the top fields, touch no row, come
+    back. Driven through the page's own keepForm/keptForm rather than through the
+    handler, since the handler is what the test above checks.
+    """
+    report = _form(
+        'FIELDS["f-inst"] = "Greenfield School";'
+        'FIELDS["f-start"] = "09:00";'
+        'FIELDS["f-mins"] = 45;'
+        "keepForm();"                       # what oninput now does
+        'const kept = keptForm();'
+        "console.log(JSON.stringify({"
+        " institution: kept.institution, start: kept.start, mins: kept.mins }));",
+        tmp_path,
+    )
+
+    # "45" and not 45: an input's value is a string in a browser, and the
+    # harness mirrors that. openForm assigns it straight back, so the round trip
+    # is faithful either way.
+    assert report == {"institution": "Greenfield School", "start": "09:00", "mins": "45"}
