@@ -952,14 +952,20 @@ def test_the_password_is_never_written_to_browser_storage():
     """
     THE LINE THAT MATTERS IN THE WHOLE FEATURE. Browser storage is readable by
     anything else on this origin and persists until something clears it: fine
-    for a room list, wrong for a credential. The three identity fields are cheap
-    to retype; the school is not.
-    """
-    body = _function_body("keepForm")
+    for a name or a room list, wrong for a credential. Everything else the
+    person typed is kept, precisely so that the one omission is deliberate and
+    visible rather than incidental.
 
-    assert "a-pw" not in body, "the password must not be persisted"
-    assert "password" not in body
-    assert "f-inst" in body and "form" in body, "the school itself must be kept"
+    READ FROM THE CODE, NOT THE SOURCE. The comment inside keepForm() explains
+    why `a-pw` is excluded -- and so it names it. Asserting against the raw text
+    matched that explanation and failed. Second time today: prose documenting a
+    decision almost always names the thing the decision rejects.
+    """
+    code = _code_of("keepForm")
+
+    assert 'el("a-pw")' not in code, "the password must not be persisted"
+    assert "password" not in code
+    assert '"f-inst"' in code and "form," in code, "the school itself must be kept"
 
 
 def test_the_kept_form_is_dropped_only_once_the_server_has_it():
@@ -1081,13 +1087,20 @@ def test_every_field_the_save_reads_can_actually_trigger_a_save():
     from a list written here, so a fourth field added later cannot repeat it.
     """
     html = PAGE.read_text(encoding="utf-8")
-    read = set(re.findall(r'el\("(f-[a-z-]+)"\)\.value', _function_body("keepForm")))
-    assert read, "keepForm reads no page fields; this test is inert"
+    # EVERY field, not only the f- ones. The first version of this test matched
+    # `f-[a-z-]+` only, so when the identity fields were added to keepForm() it
+    # would not have noticed that they, too, had no handler -- the same bug a
+    # second time, past a test written to prevent it. A test scoped to the
+    # examples that prompted it is barely a general test at all.
+    body = _function_body("keepForm")
+    read = set(re.findall(r'el\("([a-z][a-z0-9-]*)"\)\.(?:value|checked)', body))
+    assert len(read) >= 4, f"keepForm reads too few fields to be real: {read}"
 
     for field in sorted(read):
-        pattern = re.compile(r'<input id="' + re.escape(field) + r'"[^>]*>', re.S)
+        pattern = re.compile(r'<(?:input|select|textarea) id="'
+                             + re.escape(field) + r'"[^>]*>', re.S)
         tag = pattern.search(html)
-        assert tag, f"no input element for {field}"
+        assert tag, f"no form element for {field}"
         assert "keepForm()" in tag.group(0), (
             f'{field} is saved by keepForm() but cannot trigger it: typing in it '
             "and reloading would lose what was typed"
@@ -1116,3 +1129,33 @@ def test_a_name_typed_and_nothing_else_survives_a_reload(tmp_path):
     # harness mirrors that. openForm assigns it straight back, so the round trip
     # is faithful either way.
     assert report == {"institution": "Greenfield School", "start": "09:00", "mins": "45"}
+
+def test_the_password_field_alone_carries_no_save_handler():
+    """
+    The mirror of the test above, and the reason this feature is safe: every
+    other field in the set triggers a save, so the ONE that does not is the one
+    decision worth asserting out loud. If somebody later copies the handler onto
+    a-pw for consistency, this fails.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+    tag = re.search(r'<input id="a-pw"[^>]*>', html, re.S)
+
+    assert tag, "no password field"
+    assert "keepForm" not in tag.group(0)
+    assert 'type="password"' in tag.group(0)
+
+
+def test_the_banner_tells_the_truth_about_what_came_back():
+    """
+    It says "everything you typed is still here -- your password is not". That
+    sentence was a promise the code did not keep: the name and title were left
+    out too, so somebody read it, trusted it, and found their name gone. Either
+    the sentence or the code had to change; the name is not a secret, so the
+    code did.
+    """
+    keep = _function_body("keepForm")
+    restore = _function_body("openForm")
+
+    for field in ("a-name", "a-title", "a-teaches"):
+        assert field in keep, f"{field} is promised by the banner but not kept"
+        assert field in restore, f"{field} is kept but never put back"

@@ -289,9 +289,9 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
   <div>
     <div class="row">
       <div style="flex:2 1 200px"><label for="a-name">Your name</label>
-        <input id="a-name" placeholder="Anita Nair"></div>
+        <input id="a-name" placeholder="Anita Nair" oninput="keepForm()"></div>
       <div style="flex:1 1 150px"><label for="a-title">Your title</label>
-        <select id="a-title">
+        <select id="a-title" onchange="keepForm()">
           <option value="principal">Principal</option>
           <option value="dean">Dean</option>
           <option value="student_welfare">Student welfare</option>
@@ -301,7 +301,7 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
         <input id="a-pw" type="password" placeholder="at least 8 characters"></div>
     </div>
     <label style="display:flex;align-items:center;gap:7px;font-size:.88rem;color:var(--ink)">
-      <input id="a-teaches" type="checkbox" style="width:auto"> I also teach
+      <input id="a-teaches" type="checkbox" style="width:auto" onchange="keepForm()"> I also teach
     </label>
     <p class="small muted" style="margin:4px 0 16px">
       If you teach as well as administer, that is one account with both
@@ -668,6 +668,9 @@ function openForm() {
       form = kept.form;
       kind = kept.kind || kind;
       el("f-inst").value = kept.institution || "";
+      if (kept.who) el("a-name").value = kept.who;
+      if (kept.title) el("a-title").value = kept.title;
+      el("a-teaches").checked = Boolean(kept.teaches);
       el("f-start").value = kept.start || vocab().start;
       el("f-mins").value = kept.mins || vocab().periodMinutes;
       paintForm();
@@ -1383,6 +1386,14 @@ function keepForm() {
     localStorage.setItem(KEEP, JSON.stringify({
       kind,
       saved_at: Date.now(),
+      // YOUR NAME AND TITLE ARE NOT SECRETS, and the banner promises that
+      // everything but the password survives -- so it has to. Only `a-pw` is
+      // left out, deliberately and permanently: browser storage is readable by
+      // anything else on this origin and persists until something clears it,
+      // which is fine for a job title and wrong for a credential.
+      who: el("a-name").value,
+      title: el("a-title").value,
+      teaches: el("a-teaches").checked,
       institution: el("f-inst").value,
       start: el("f-start").value,
       mins: el("f-mins").value,
