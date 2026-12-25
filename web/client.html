@@ -331,6 +331,14 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
 
   <div id="admin-form" class="hidden">
     <p class="crumb"><a onclick="pane('admin-new')">&larr; describe it in words instead</a></p>
+    <!-- THE RESTORE BANNER GOES HERE, NOT IN #f-msg. It was rendering into
+         #f-msg, which sits below the Create button at the foot of a six-step
+         form -- so the message announcing that the typing had survived was
+         itself below the fold, and the person it was written for had to scroll
+         past everything to find it. A notice about the state of the form
+         belongs above the form. #f-msg keeps what it is for: what happened when
+         you pressed the button, next to the button you pressed. -->
+    <div id="f-restore"></div>
     <p class="lede">Every row here is something only you know. Nothing is sent
       until you press create at the bottom, and the figures beside each heading
       update as you type.</p>
@@ -664,7 +672,7 @@ function openForm() {
       // form once will read this banner carefully, and "start again" is a
       // destructive choice -- it should look like a control you press on
       // purpose, not like a word that happens to be clickable.
-      el("f-msg").innerHTML = `
+      el("f-restore").innerHTML = `
         <div class="note warn" style="display:flex;flex-wrap:wrap;align-items:center;
              gap:12px;justify-content:space-between">
           <div style="flex:1 1 260px">
@@ -1402,7 +1410,7 @@ function askStartOver() {
   // page and looks like something has gone wrong. Asking in place keeps the
   // form visible behind the question, and the safe choice is the one that
   // reads as a plain button.
-  el("f-msg").innerHTML = `
+  el("f-restore").innerHTML = `
     <div class="note warn" style="display:flex;flex-wrap:wrap;align-items:center;
          gap:12px;justify-content:space-between">
       <div style="flex:1 1 260px">
@@ -1419,7 +1427,7 @@ function askStartOver() {
 }
 
 function keepWhatIsThere() {
-  el("f-msg").innerHTML = "";
+  el("f-restore").innerHTML = "";
 }
 
 function startOver() {
@@ -1430,6 +1438,7 @@ function startOver() {
   paintForm();
   // Cleared directly rather than through note(), which would leave an empty
   // bordered box sitting where the message used to be.
+  el("f-restore").innerHTML = "";
   el("f-msg").innerHTML = "";
 }
 

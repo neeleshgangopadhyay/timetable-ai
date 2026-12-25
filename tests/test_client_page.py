@@ -1023,7 +1023,34 @@ def test_the_restored_banner_says_when_it_was_kept_and_what_is_missing():
 
     assert "when(kept.saved_at)" in body
     assert "password is not" in body
+    assert '"f-restore"' in body, "the banner must not render below the Create button"
 
     stamp = _function_body("when")
     assert "toLocaleTimeString" in stamp
     assert "Number.isNaN" in stamp, "a corrupted timestamp must not print Invalid Date"
+
+def test_the_restore_banner_is_above_the_form_and_not_below_the_button():
+    """
+    IT WAS RENDERING INTO #f-msg, which sits after the Create button at the foot
+    of a six-step form -- so the notice telling somebody their typing had
+    survived was itself below the fold, and they had to scroll past the whole
+    form to find it. Neelesh reloaded, saw nothing, and asked where it had gone.
+
+    A notice about the STATE of the form belongs above the form. #f-msg keeps
+    what it is for: what happened when you pressed the button, beside the button.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+
+    start, end = _div_span(html, "admin-form")
+    pane = html[start:end]
+    assert 'id="f-restore"' in pane and 'id="f-msg"' in pane
+
+    assert pane.index('id="f-restore"') < pane.index('id="f-inst"'), (
+        "the restore banner must come before the first field"
+    )
+    assert pane.index('id="f-btn"') < pane.index('id="f-msg"'), (
+        "submit feedback belongs after the button it reports on"
+    )
+
+    for name in ("openForm", "askStartOver", "keepWhatIsThere"):
+        assert '"f-restore"' in _function_body(name), name
