@@ -1463,6 +1463,20 @@ function capacityOf() {
     notes.push(["bad", `There are more lessons than the rooms can hold:
       ${demand} periods of teaching against ${periods * rooms} available
       across ${rooms} room${rooms === 1 ? "" : "s"}. No timetable can exist.`]);
+  } else if (rooms && demand > periods * rooms * 0.9) {
+    // THE SERVER HAS SAID THIS SINCE THE DAY THE PARAGRAPH PATH WAS WRITTEN; the
+    // form did not, so a principal typing into the form was told LESS than one
+    // writing a paragraph. Found by Neelesh on the live site at exactly 12 of 12
+    // room-periods, which is the most fragile week a school can have: it fits,
+    // and then the first teacher who cannot do Wednesday makes it impossible.
+    //
+    // One rule, two implementations, drifted apart. The same shape as the
+    // period-versus-atom adjacency bug.
+    notes.push(["warn", `The rooms are
+      ${Math.round(100 * demand / (periods * rooms))}% full across the week
+      (${demand} periods of teaching against ${periods * rooms} available).
+      It fits, but one unavailable teacher or one closed room may make it
+      impossible.`]);
   }
   for (const [index, group] of form.groups.entries()) {
     const own = form.lessons
@@ -1481,6 +1495,10 @@ function capacityOf() {
     if (periods && load > periods) {
       notes.push(["bad", `${esc(teacher.name)} is given ${load} periods of
         lessons in a ${periods}-period week.`]);
+    } else if (periods && load > periods * 0.9) {
+      notes.push(["warn", `${esc(teacher.name)} is teaching ${load} of the
+        week's ${periods} periods, so almost every one. A single day off may
+        make the timetable impossible.`]);
     }
   }
   return { periods, demand, rooms, teachers, notes };

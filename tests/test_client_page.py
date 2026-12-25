@@ -716,3 +716,76 @@ def test_the_payload_the_form_builds_is_accepted_by_the_real_api(tmp_path):
     assert poll["status"] == "done", poll
     assert poll["placed"] == 22, poll
     assert poll["hard_violations"] == 0, poll
+
+@needs_node
+def test_a_week_that_only_just_fits_is_warned_about_in_the_browser(tmp_path):
+    """
+    FOUND BY A HUMAN, ON THE LIVE SITE, AT THE SECOND STEP OF THE WALKTHROUGH.
+
+    Twelve periods of teaching, one room, a twelve-period week. It fits exactly,
+    so no error is right -- but it is the most fragile week a school can have,
+    and the form said NOTHING. The server has warned at 90% since the paragraph
+    path was written; `capacityOf()` never did, so an administrator typing into
+    the form was told strictly less than one writing a paragraph.
+
+    One rule, two implementations, drifted apart -- the same shape as the
+    period-versus-atom adjacency bug that reached two files.
+
+    MY OWN TESTS MISSED IT because the 90% case was only ever asserted against
+    the server (tests/test_setup.py). A rule that exists in two places needs
+    asserting in both.
+    """
+    report = _form(
+        'form.days = [{name: "Mon", periods: 4}, {name: "Tue", periods: 4},'
+        ' {name: "Wed", periods: 4}];'
+        'form.rooms = [{name: "Room 1", kind: "classroom", capacity: 40}];'
+        'form.teachers = [{name: "Anita Desai"}, {name: "Vikram Rao"}];'
+        'form.groups = [{name: "Class 6", size: 30}, {name: "Class 7", size: 30}];'
+        'form.lessons = ['
+        '{subject: "Mathematics", group: 0, teacher: 0, sessions: 3, duration_periods: 1, min_days: 3, room_kind: ""},'
+        '{subject: "Mathematics", group: 1, teacher: 0, sessions: 3, duration_periods: 1, min_days: 3, room_kind: ""},'
+        '{subject: "English", group: 0, teacher: 1, sessions: 2, duration_periods: 1, min_days: 2, room_kind: ""},'
+        '{subject: "English", group: 1, teacher: 1, sessions: 2, duration_periods: 1, min_days: 2, room_kind: ""},'
+        '{subject: "Science", group: 0, teacher: 1, sessions: 2, duration_periods: 1, min_days: 2, room_kind: ""}];'
+        "console.log(JSON.stringify(capacityOf()));", tmp_path
+    )
+
+    assert report["periods"] == 12 and report["demand"] == 12 and report["rooms"] == 1
+    kinds = [kind for kind, _text in report["notes"]]
+    assert "bad" not in kinds, "exactly full is not impossible"
+    assert kinds == ["warn"], report["notes"]
+    assert "100% full" in report["notes"][0][1]
+
+
+@needs_node
+def test_the_browser_and_the_server_agree_on_where_a_warning_starts(tmp_path):
+    """
+    THE PARITY TEST, which is the one that would have caught the bug above
+    rather than the specific case. Both sides warn above 90% of capacity and
+    refuse above 100%, so the boundary is asserted from both directions in the
+    browser and compared against llm/setup.py's own thresholds.
+    """
+    def notes_at(sessions: int):
+        return _form(
+            'form.days = [{name: "Mon", periods: 10}];'
+            'form.rooms = [{name: "R", kind: "classroom", capacity: 40}];'
+            'form.groups = [{name: "G", size: 30}];'
+            # Spread one session per teacher so NO teacher is near their own
+            # ceiling: this test is about the ROOM boundary, and a fixture that
+            # trips the teacher warning too would pass while measuring the wrong
+            # thing. (My first version gave all ten to one person and returned
+            # two warnings -- both correct, which is how I know the check works.)
+            'form.teachers = Array.from({length: ' + str(sessions) + '},'
+            ' (_, i) => ({name: "T" + i}));'
+            'form.lessons = Array.from({length: ' + str(sessions) + '},'
+            ' (_, i) => ({subject: "S" + i, group: 0, teacher: i, sessions: 1,'
+            ' duration_periods: 1, min_days: 1, room_kind: ""}));'
+            "console.log(JSON.stringify(capacityOf().notes.map(n => n[0])));", tmp_path
+        )
+
+    assert notes_at(9) == [], "nine of ten is 90%, not above it"
+    assert notes_at(10) == ["warn"], "ten of ten fits, but only just"
+    assert "bad" in notes_at(11), "eleven of ten cannot be placed"
+
+    source = Path("llm/setup.py").read_text(encoding="utf-8")
+    assert "* 0.9" in source, "the server's threshold moved; the browser's has not"
