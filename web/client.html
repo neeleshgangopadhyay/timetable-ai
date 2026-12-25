@@ -651,7 +651,24 @@ function pane(id) {
 }
 
 function openForm() {
-  if (!form) { form = blankForm(); applyKindDefaults(); }
+  if (!form) {
+    const kept = keptForm();
+    if (kept && kept.form) {
+      form = kept.form;
+      kind = kept.kind || kind;
+      el("f-inst").value = kept.institution || "";
+      el("f-start").value = kept.start || vocab().start;
+      el("f-mins").value = kept.mins || vocab().periodMinutes;
+      paintForm();
+      note("f-msg", "warn",
+        "<strong>Picked up where you left off.</strong> What you typed before is "
+        + 'still here. <a onclick="startOver()">Start from scratch</a> if you would '
+        + "rather begin again.");
+      return;
+    }
+    form = blankForm();
+    applyKindDefaults();
+  }
   paintForm();
 }
 
@@ -1310,6 +1327,61 @@ function plainList(rows) {
 
 let form = null;
 
+// --- KEEPING THE TYPING ---------------------------------------------------
+//
+// Neelesh lost a fully entered school to an HTTP 502: the instance had slept
+// while he filled the form in, the POST hit a dead process, and the reload that
+// brought the server back took every field with it.
+//
+// That is not an edge case, it is the ordinary path. The form takes longer to
+// complete than the fifteen idle minutes it takes to fall asleep, so the more
+// care somebody puts into it, the likelier they are to lose the lot.
+//
+// THE PASSWORD IS NEVER STORED. Everything here survives in the browser's own
+// storage, which is readable by anything else running on this origin and
+// persists until cleared -- fine for a room list, wrong for a credential. The
+// three identity fields are cheap to retype; the school is not.
+const KEEP = "timetable-ai:form";
+
+function keepForm() {
+  try {
+    localStorage.setItem(KEEP, JSON.stringify({
+      kind,
+      institution: el("f-inst").value,
+      start: el("f-start").value,
+      mins: el("f-mins").value,
+      form,
+    }));
+  } catch (_) {
+    // Private browsing, a full quota, or storage disabled altogether. Losing
+    // the safety net is not a reason to break the form the user is typing into.
+  }
+}
+
+function keptForm() {
+  try {
+    const raw = localStorage.getItem(KEEP);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function forgetForm() {
+  try { localStorage.removeItem(KEEP); } catch (_) { /* nothing to undo */ }
+}
+
+function startOver() {
+  forgetForm();
+  form = blankForm();
+  el("f-inst").value = "";
+  applyKindDefaults();
+  paintForm();
+  // Cleared directly rather than through note(), which would leave an empty
+  // bordered box sitting where the message used to be.
+  el("f-msg").innerHTML = "";
+}
+
 function blankForm() {
   // KINDS already holds a sensible week for each kind -- a kindergarten is five
   // half-hour slots from nine, a college six one-hour ones -- and those figures
@@ -1515,6 +1587,7 @@ function capacityOf() {
 }
 
 function paintCapacity() {
+  keepForm();     // every edit passes through here, by both paint paths
   const { periods, demand, rooms, notes } = capacityOf();
   const head = `<p class="small muted" style="margin:0 0 6px">
     ${demand} periods of teaching to place, ${periods} periods in the week,
@@ -1601,12 +1674,34 @@ async function createFromForm() {
   if (!payload.rooms.length) { note("f-msg", "bad", "Add at least one room."); return; }
 
   busy("f-btn", true, "Creating…");
+  const send = () => api("/register/admin", {
+    method: "POST", auth: false,
+    body: { name, password, title: el("a-title").value,
+            teaches: el("a-teaches").checked, institution: payload },
+  });
+
   try {
-    const created = await api("/register/admin", {
-      method: "POST", auth: false,
-      body: { name, password, title: el("a-title").value,
-              teaches: el("a-teaches").checked, institution: payload },
-    });
+    let created;
+    try {
+      created = await send();
+    } catch (err) {
+      // A SLEEPING INSTANCE ANSWERS 502, NOT A NETWORK ERROR, so the friendly
+      // "could not be reached" text in api() never fires for it -- the user
+      // simply sees HTTP 502 after fifteen minutes of typing. The form takes
+      // longer to fill in than the fifteen idle minutes it takes to fall
+      // asleep, which makes this the ordinary path rather than an edge case.
+      //
+      // Retried ONCE and only for the statuses a dead or starting process
+      // gives. A 409 or a 422 is the server disagreeing with the request, and
+      // sending it again would just disagree twice.
+      const asleep = [502, 503, 504].includes(err.status) || err.status === undefined;
+      if (!asleep) throw err;
+      await wake({ into: "f-msg" });
+      created = await send();
+    }
+    // Only now is the school safely on the server, so only now is it safe to
+    // drop the local copy.
+    forgetForm();
     adopt(created);
     note("home-body", "good",
       `<strong>${esc(payload.institution.name)} created.</strong>
@@ -1620,14 +1715,18 @@ async function createFromForm() {
   }
 }
 
-async function wake({ attempts = 14, gap = 5000 } = {}) {
+async function wake({ attempts = 14, gap = 5000, into = "gate-msg" } = {}) {
+  // `into` exists because waking is not only a landing-page event. A free
+  // instance sleeps after fifteen idle minutes, and the admin form honestly
+  // takes longer than that to fill in -- so the wake that matters most happens
+  // when somebody presses Create, by which time the landing gate is long gone.
   for (let n = 1; n <= attempts; n++) {
     try {
       return await api("/health", { auth: false });
     } catch (err) {
       if (n === attempts) throw err;
       const waited = Math.round((n * gap) / 1000);
-      note("gate-msg", "warn",
+      note(into, "warn",
         '<span class="spin"></span><strong>Waking the server.</strong> ' +
         "It sleeps after fifteen idle minutes on the free tier and takes up to a " +
         "minute to start. " + waited + "s so far — nothing is wrong, and nothing " +

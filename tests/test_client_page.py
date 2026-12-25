@@ -791,6 +791,35 @@ def test_the_browser_and_the_server_agree_on_where_a_warning_starts(tmp_path):
     source = Path("llm/setup.py").read_text(encoding="utf-8")
     assert "* 0.9" in source, "the server's threshold moved; the browser's has not"
 
+def _function_body(name: str) -> str:
+    """
+    The source of one named function from the page, by brace matching.
+
+    The JavaScript harness does this in JS for functions it wants to EXECUTE;
+    this is the Python side, for the ones worth asserting about without running
+    them -- error handling whose trigger is a sleeping server, and storage calls
+    whose failure mode is a browser setting. Both are real and neither is
+    reachable from node.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+    for opener in (f"async function {name}(", f"function {name}("):
+        start = html.find(opener)
+        if start >= 0:
+            break
+    assert start >= 0, f"no such function in the page: {name}"
+
+    depth, started = 0, False
+    for i in range(start, len(html)):
+        if html[i] == "{":
+            depth += 1
+            started = True
+        elif html[i] == "}":
+            depth -= 1
+            if started and depth == 0:
+                return html[start:i + 1]
+    raise AssertionError(f"unterminated function: {name}")
+
+
 def _div_span(html: str, div_id: str) -> tuple[int, int]:
     """Character span of a <div id="..."> and its matching close tag."""
     start = html.index(f'<div id="{div_id}"')
@@ -855,3 +884,91 @@ def test_the_kind_picker_is_reachable_from_the_form_too():
     hidden_start, hidden_end = _div_span(html, "admin-new")
 
     assert 'id="kinds"' not in html[hidden_start:hidden_end]
+
+# ==========================================================================
+# 7. SURVIVING A SLEEPING SERVER
+# ==========================================================================
+#
+# Neelesh lost a fully entered school to an HTTP 502. The instance had slept
+# while he filled the form in -- which takes longer than the fifteen idle
+# minutes it takes to fall asleep -- the POST hit a dead process, and the reload
+# that woke the server took every field with it.
+#
+# Two separate failures, both ordinary rather than exceptional:
+#   1. wake() ran only on page load, so the wake that matters most -- the one
+#      before Create -- never happened.
+#   2. Nothing kept the typing, so recovering from the first cost all of it.
+
+def test_the_submit_path_wakes_the_server_and_retries_once():
+    """
+    A sleeping instance answers **502**, not a network error, so api()'s
+    friendly "could not be reached" message never fired for it: the user simply
+    saw `HTTP 502` after fifteen minutes of typing.
+    """
+    body = _function_body("createFromForm")
+
+    assert "wake(" in body, "the submit path must wake a sleeping instance"
+    assert '"f-msg"' in body, "the waking counter must appear by the button, not on the gate"
+    for status in ("502", "503", "504"):
+        assert status in body, f"a {status} is a starting or dead process, not a refusal"
+    assert body.count("await send()") == 2, "retried exactly once, not in a loop"
+
+
+def test_only_a_dead_process_is_retried_and_never_a_refusal():
+    """
+    A 409 is the server disagreeing with the request — two of a name unclaimed,
+    an institution that exists. Sending it again would just disagree twice, and
+    on a POST that creates things a blind retry is how duplicates are made.
+    """
+    body = _function_body("createFromForm")
+    assert "if (!asleep) throw err;" in body
+
+
+def test_the_password_is_never_written_to_browser_storage():
+    """
+    THE LINE THAT MATTERS IN THE WHOLE FEATURE. Browser storage is readable by
+    anything else on this origin and persists until something clears it: fine
+    for a room list, wrong for a credential. The three identity fields are cheap
+    to retype; the school is not.
+    """
+    body = _function_body("keepForm")
+
+    assert "a-pw" not in body, "the password must not be persisted"
+    assert "password" not in body
+    assert "f-inst" in body and "form" in body, "the school itself must be kept"
+
+
+def test_the_kept_form_is_dropped_only_once_the_server_has_it():
+    """
+    Clearing before the POST would turn a failed create into the very data loss
+    this exists to prevent.
+    """
+    body = _function_body("createFromForm")
+    assert "forgetForm()" in body
+
+    before = body.index("forgetForm()")
+    assert body.index("await send()") < before, "the copy outlives an unsuccessful send"
+
+
+def test_every_use_of_browser_storage_tolerates_it_being_unavailable():
+    """
+    Private browsing, a full quota, or storage switched off altogether. Losing
+    the safety net is not a reason to break the form somebody is typing into.
+    """
+    for name in ("keepForm", "keptForm", "forgetForm"):
+        body = _function_body(name)
+        assert "try {" in body and "catch" in body, f"{name} must not throw"
+
+
+def test_a_restored_form_offers_a_way_to_start_again():
+    """
+    Picking up where somebody left off is only a kindness if they can decline
+    it. A form that silently refills itself with last week's school is worse
+    than an empty one.
+    """
+    body = _function_body("openForm")
+    assert "startOver()" in body
+    assert "keptForm()" in body
+
+    html = PAGE.read_text(encoding="utf-8")
+    assert "function startOver()" in html
