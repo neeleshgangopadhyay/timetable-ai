@@ -27,6 +27,7 @@ short Saturday as free time somebody could schedule into, fails that sum.
 """
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -789,3 +790,68 @@ def test_the_browser_and_the_server_agree_on_where_a_warning_starts(tmp_path):
 
     source = Path("llm/setup.py").read_text(encoding="utf-8")
     assert "* 0.9" in source, "the server's threshold moved; the browser's has not"
+
+def _div_span(html: str, div_id: str) -> tuple[int, int]:
+    """Character span of a <div id="..."> and its matching close tag."""
+    start = html.index(f'<div id="{div_id}"')
+    depth, i = 0, start
+    while i < len(html):
+        if html.startswith("<div", i):
+            depth += 1
+        elif html.startswith("</div>", i):
+            depth -= 1
+            if depth == 0:
+                return start, i + 6
+        i += 1
+    raise AssertionError(f"unterminated div: {div_id}")
+
+
+def test_no_field_the_form_submits_is_hidden_when_the_form_is_showing():
+    """
+    THE SHOWSTOPPER THIS GUARDS, found by a human on the live site.
+
+    `a-name`, `a-title`, `a-pw` and `a-teaches` sat INSIDE <div id="admin-new">,
+    the paragraph pane. `pane('admin-form')` hides that pane, so choosing "fill
+    in a form instead" hid the very fields createFromForm() goes on to demand --
+    and it refused with "Your own name is needed, further up the page", pointing
+    at fields that were no longer on the page. **The form could not be submitted
+    at all.**
+
+    WHY EVERY EXISTING TEST MISSED IT, which is the part worth remembering:
+      - the static check asserts each el("id") names an element that EXISTS.
+        All four existed. They were merely invisible.
+      - the node harness stubs el() from a FIELDS dict, so the identity values
+        were always present -- the harness supplied what the real page never
+        collected.
+      - the end-to-end test builds a payload with formPayload() and posts it
+        from Python, so createFromForm() -- the whole submit path -- never ran.
+
+    A test asserting a field EXISTS is not a test that a user can reach it.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+
+    body = html[html.index("async function createFromForm"):]
+    body = body[: body.index("\n}\n")]
+    reads = set(re.findall(r'el\("([^"]+)"\)\.(?:value|checked)', body))
+    assert reads, "createFromForm reads no fields at all; this test is inert"
+
+    hidden_start, hidden_end = _div_span(html, "admin-new")
+    hidden = html[hidden_start:hidden_end]
+
+    trapped = sorted(field for field in reads if f'id="{field}"' in hidden)
+    assert not trapped, (
+        "these fields are inside #admin-new, which pane('admin-form') hides, "
+        f"yet createFromForm() requires them: {trapped}"
+    )
+
+
+def test_the_kind_picker_is_reachable_from_the_form_too():
+    """
+    `formPayload()` stamps `institution.type` from the global `kind`, and
+    `blankForm()` takes its whole default week from it. Trapped in the hidden
+    pane, an administrator could not see or change the kind they were creating.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+    hidden_start, hidden_end = _div_span(html, "admin-new")
+
+    assert 'id="kinds"' not in html[hidden_start:hidden_end]

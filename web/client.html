@@ -278,7 +278,15 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
     gives you a join code to hand to staff and students. Nothing exists until you
     have checked a draft on the next screen.</p>
 
-  <div id="admin-new">
+  <!-- YOUR OWN DETAILS AND THE KIND SIT OUTSIDE THE TWO PANES ON PURPOSE.
+       They were inside #admin-new, which `pane('admin-form')` hides -- so
+       choosing "fill in a form instead" hid the name, title and password that
+       createFromForm() then demanded, and refused with "further up the page"
+       pointing at fields that were no longer on it. The form could not be
+       submitted at all. Found by Neelesh on the live site; no test caught it,
+       because the static check asserts each id EXISTS (these did) and the node
+       harness supplied the values the real page never collected. -->
+  <div>
     <div class="row">
       <div style="flex:2 1 200px"><label for="a-name">Your name</label>
         <input id="a-name" placeholder="Anita Nair"></div>
@@ -303,7 +311,9 @@ code{background:var(--tint);padding:1px 6px;border-radius:4px;font-size:.88em;
 
     <h3>What kind of institution is it?</h3>
     <div class="tabs" id="kinds"></div>
+  </div>
 
+  <div id="admin-new">
     <h3>Describe it</h3>
     <p class="small muted" style="margin:0 0 10px">
       Write a paragraph and a language model will draft the structure for you to
