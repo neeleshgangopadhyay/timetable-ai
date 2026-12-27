@@ -611,10 +611,18 @@ function busy(id, on, label) {
 // ==========================================================================
 // navigation
 // ==========================================================================
+// EVERY TOP-LEVEL PANE, NAMED ONCE. This list used to be written out twice --
+// here in full, and again inside adopt() missing "signin" -- so registering hid
+// the sign-in card and SIGNING IN did not. A returning teacher got the sign-in
+// form still sitting above their own timetable.
+//
+// The same rule written twice, differently, is how the period-versus-atom
+// adjacency bug reached two files and how the capacity warning diverged between
+// the browser and the server. One array, read by both.
+const PANES = ["gate", "signin", "admin-auth", "join", "home", "result", "review"];
+
 function go(which) {
-  for (const id of ["gate", "signin", "admin-auth", "join", "home", "result", "review"]) {
-    hide(id);
-  }
+  for (const id of PANES) hide(id);
   clear("gate-msg");
 
   // The masthead is hidden on the landing, where the hero already carries the
@@ -883,7 +891,9 @@ function adopt(body) {
   roles = body.roles || [];
   me = body.name;
   joinCode = body.code;
-  for (const id of ["gate", "admin-auth", "join", "review"]) hide(id);
+  // Hide them all, then show home: listing the ones to hide is what let
+  // "signin" fall off this line while staying on the other.
+  for (const id of PANES) hide(id);
   el("me-name").textContent = body.name;
   el("me-roles").innerHTML = roles.map(r =>
     `<span class="pill on">${esc(r)}</span>`).join(" ");

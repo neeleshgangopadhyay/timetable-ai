@@ -829,6 +829,11 @@ def _function_body(name: str) -> str:
     raise AssertionError(f"unterminated function: {name}")
 
 
+def _function_body_js(name: str) -> str:
+    """The function's source, for eval inside a node harness."""
+    return _function_body(name)
+
+
 def _code_of(name: str) -> str:
     """
     A function's source with its `//` comments removed.
@@ -1159,3 +1164,84 @@ def test_the_banner_tells_the_truth_about_what_came_back():
     for field in ("a-name", "a-title", "a-teaches"):
         assert field in keep, f"{field} is promised by the banner but not kept"
         assert field in restore, f"{field} is kept but never put back"
+
+# ==========================================================================
+# 8. ONE LIST OF PANES, READ BY EVERY PATH THAT SWITCHES THEM
+# ==========================================================================
+#
+# FOUND ON THE LIVE SITE. After signing in, the sign-in form was still sitting
+# at the top of the page, above the teacher's own timetable.
+#
+# The cause was the same rule written twice. go() hid seven panes by name;
+# adopt() hid four, and "signin" was not among them -- because adopt() was
+# written for the REGISTRATION flow, which arrives from #join, and the direct
+# sign-in path was added later without revisiting it.
+#
+# This project has now paid for that shape three times: period-versus-atom
+# adjacency in two files, the capacity warning diverging between browser and
+# server, and this. The fix is never "add the missing entry"; it is to leave
+# only one place where the entry could be missing.
+
+def test_every_top_level_pane_is_named_in_the_one_list():
+    """
+    Derived from the MARKUP, not from a list written here. A test that compared
+    the code against its own copy of the names would drift exactly as the two
+    copies in the page did.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+    panes = set(re.findall(r'^<section id="([a-z-]+)"', html, re.M))
+    declared = set(re.findall(
+        r'const PANES = \[([^\]]+)\]', html)[0].replace('"', "").split(", "))
+
+    assert panes, "no top-level sections found; this test is inert"
+    assert panes == declared, (
+        f"panes in the markup but not in PANES: {sorted(panes - declared)}; "
+        f"in PANES but not in the markup: {sorted(declared - panes)}"
+    )
+
+
+def test_no_path_hides_panes_by_writing_the_names_out_again():
+    """
+    THE ACTUAL GUARD. Both go() and adopt() must hide by iterating PANES. A
+    literal list inside either one is how "signin" came to be hidden by one path
+    and not the other, and it would pass the test above while still being wrong.
+
+    Only the HIDING is constrained. go(which) shows one pane BY NAME -- that is
+    what routing is -- and my first version of this test banned the names
+    outright and failed on `show("signin")`.
+    """
+    html = PAGE.read_text(encoding="utf-8")
+
+    for name in ("go", "adopt"):
+        assert "for (const id of PANES)" in _code_of(name), (
+            f"{name}() does not hide through the shared list"
+        )
+
+    # Exactly one array of pane names in the whole page: the declaration.
+    arrays = re.findall(r'\[\s*"gate"[^\]]*\]', html)
+    assert len(arrays) == 1, (
+        f"{len(arrays)} literal pane lists in the page; there must be one. "
+        "A second copy is free to drift from the first."
+    )
+
+
+@needs_node
+def test_adopting_a_session_leaves_only_the_home_pane_showing(tmp_path):
+    """
+    The behaviour itself: whatever was on screen before, signing in ends with
+    home and nothing else.
+    """
+    shown = _form(
+        "const hidden = new Set(); const shownIds = new Set();"
+        "const hide = id => { hidden.add(id); shownIds.delete(id); };"
+        "const show = id => { shownIds.add(id); hidden.delete(id); };"
+        "const PANES = ['gate','signin','admin-auth','join','home','result','review'];"
+        "let token, roles, me, joinCode;"
+        "show('signin');"                      # a returning teacher's screen
+        + _function_body_js("adopt")
+        + "adopt({access_token:'t', roles:['teacher'], name:'Anita',"
+          " person_id:'t_anita', code:'ABC123'});"
+          "console.log(JSON.stringify([...shownIds]));",
+        tmp_path,
+    )
+    assert shown == ["home"], shown
