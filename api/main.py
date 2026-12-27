@@ -754,6 +754,12 @@ def create_app(state: AppState) -> FastAPI:
         return {
             "fell_back": outcome.fell_back,
             "fallback_reason": outcome.fallback_reason,
+            # What the SENDER should do, when there is anything useful to say.
+            # "Nothing was understood from that." was the page's answer to "I
+            # cannot teach on Friday" in a Monday-to-Wednesday school: the
+            # sentence was understood, the Friday does not exist, and only the
+            # server knew that.
+            "guidance": outcome.guidance,
             "results": [
                 {
                     "stated": i.stated,

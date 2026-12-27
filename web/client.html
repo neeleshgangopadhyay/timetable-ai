@@ -1168,7 +1168,8 @@ async function doConstraint() {
       const cls = r.status === "ok" ? "good"
         : r.status === "needs_confirmation" ? "warn" : "bad";
       return `<div class="note ${cls}">${esc(r.message)}</div>`;
-    }).join("") || '<div class="note warn">Nothing was understood from that.</div>';
+    }).join("") || `<div class="note warn">${esc(body.guidance
+      || "Nothing in that was a statement about when you cannot teach.")}</div>`;
     if ((body.results || []).some(r => r.status === "ok")) el("c-text").value = "";
   } catch (err) {
     note("c-msg", err.status === 503 ? "warn" : "bad", esc(err.message));

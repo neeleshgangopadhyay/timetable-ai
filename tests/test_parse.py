@@ -215,7 +215,7 @@ def test_a_name_the_model_supplied_rather_than_read_is_refused():
         constraint_id="c1",
     )
     assert result.status == "rejected"
-    assert "does not appear in the message" in result.problems[0]
+    assert "filled in rather than read from your words" in result.problems[0]
 
 
 def test_a_name_actually_present_passes_the_provenance_check():
@@ -596,7 +596,7 @@ def test_the_same_sentence_without_a_speaker_is_still_refused():
     )
 
     assert outcome.interpretations[0].status == "rejected"
-    assert any("does not appear in the message" in p
+    assert any("filled in rather than read from your words" in p
                for p in outcome.interpretations[0].problems)
 
 
@@ -613,7 +613,7 @@ def test_the_exemption_does_not_cover_a_name_that_is_not_the_speaker():
     )
 
     assert outcome.interpretations[0].status == "rejected"
-    assert any("does not appear in the message" in p
+    assert any("filled in rather than read from your words" in p
                for p in outcome.interpretations[0].problems)
 
 
@@ -873,3 +873,63 @@ def test_the_limit_still_counts_real_refusals():
 
     assert last.status == "needs_confirmation", "the third hard block was not questioned"
     assert "hard blocks" in " ".join(last.questions)
+
+
+def test_week_help_names_a_day_the_school_does_not_run():
+    """
+    FOUND IN THE LIVE WALKTHROUGH. "I cannot teach on Friday" in a school that
+    runs Monday to Wednesday answered "Nothing was understood from that."
+
+    The sentence was understood perfectly well. The Friday does not exist, and
+    only the server knew that -- the page's message was a client-side fallback
+    with no knowledge of the institution at all.
+    """
+    from llm.parse import week_help
+
+    inst = _greenfield()
+    said = week_help("I cannot teach on Friday", inst)
+    assert "Fri" in said
+    assert "does not run" in said
+    assert "Mon, Tue, Wed" in said
+
+
+def test_week_help_names_a_period_past_the_end_of_the_day():
+    from llm.parse import week_help
+
+    inst = _greenfield()
+    said = week_help("I cannot teach period 9", inst)
+    assert "no period 9" in said
+    assert "period 4" in said
+
+
+def test_week_help_still_describes_the_week_when_nothing_is_recognisable():
+    """`banana` names no day and no period, so there is nothing to correct --
+    but the week itself is still the useful thing to say."""
+    from llm.parse import week_help
+
+    said = week_help("banana", _greenfield())
+    assert "Mon, Tue, Wed" in said and "periods 1-4" in said
+    assert "does not run" not in said
+
+
+def test_week_help_is_silent_about_days_the_school_does_run():
+    """A sentence naming only real days must not be told anything is wrong with
+    them -- the guard-the-guard assertion, since a message that cries wolf on a
+    valid day is worse than the generic one it replaced."""
+    from llm.parse import week_help
+
+    said = week_help("I cannot teach Monday or Wednesday", _greenfield())
+    assert "does not run" not in said
+    assert "no period" not in said
+
+
+def _greenfield():
+    import json
+    from pathlib import Path
+
+    from core.schema import parse_institution_text
+
+    raw = json.loads(
+        Path("examples/greenfield-school.json").read_text(encoding="utf-8")
+    )
+    return parse_institution_text(json.dumps(raw.get("institution", raw)))

@@ -149,6 +149,9 @@ class ParseOutcome:
     interpretations: tuple[Interpretation, ...] = ()
     fell_back: bool = False
     fallback_reason: str = ""
+    # What the SENDER should do about it, as opposed to what went wrong inside.
+    # Empty when there is nothing useful to add.
+    guidance: str = ""
     reply: ChatReply | None = None
     raw: str = ""
 
@@ -168,6 +171,61 @@ class ParseOutcome:
 # --------------------------------------------------------------------------
 # the prompt
 # --------------------------------------------------------------------------
+
+
+WEEKDAY_WORDS = {
+    "mon": "Mon", "monday": "Mon",
+    "tue": "Tue", "tues": "Tue", "tuesday": "Tue",
+    "wed": "Wed", "weds": "Wed", "wednesday": "Wed",
+    "thu": "Thu", "thur": "Thu", "thurs": "Thu", "thursday": "Thu",
+    "fri": "Fri", "friday": "Fri",
+    "sat": "Sat", "saturday": "Sat",
+    "sun": "Sun", "sunday": "Sun",
+}
+
+
+def week_help(text: str, instance: InstitutionInstance) -> str:
+    """
+    What to tell somebody whose sentence produced nothing.
+
+    WRITTEN BECAUSE "Nothing was understood from that." was the answer to "I
+    cannot teach on Friday" in a school that runs Monday to Wednesday. The
+    sentence was understood perfectly; the Friday does not exist. A message
+    that names the reader's mistake is worth more than one that reports the
+    machine's confusion, and the week is already on the server.
+
+    Deterministic on purpose -- no second call to the model to explain why the
+    first produced nothing.
+    """
+    known = [day.name for day in instance.days]
+    longest = max((day.periods for day in instance.days), default=0)
+    lower = text.casefold()
+
+    named = {
+        canonical
+        for word, canonical in WEEKDAY_WORDS.items()
+        if re.search(rf"\b{word}\b", lower)
+    }
+    # "Mon" matching inside "Monday" is harmless; what matters is whether any
+    # day the sender named is one this school actually runs.
+    missing = sorted(d for d in named if d not in known)
+
+    numbers = {int(n) for n in re.findall(r"\bperiod\s+(\d{1,2})\b", lower)}
+    past_end = sorted(n for n in numbers if n > longest or n < 1)
+
+    week = ", ".join(known) + f", periods 1-{longest}"
+    if missing:
+        return (
+            f"This school does not run on {' or '.join(missing)}. "
+            f"The week is {week}."
+        )
+    if past_end:
+        only = "only " if longest else ""
+        return (
+            f"There is no period {past_end[0]} here \u2014 the day runs {only}"
+            f"to period {longest}. The week is {week}."
+        )
+    return f"The week is {week}."
 
 
 def build_prompt(
@@ -432,8 +490,16 @@ def interpret(
             **{
                 **base.__dict__,
                 "problems": (
-                    f"the name '{draft.person}' does not appear in the message, "
-                    "so it cannot be trusted",
+                    # THE SENDER'S PROBLEM, not the machine's. This used to read
+                    # "the name 'X' does not appear in the message, so it cannot
+                    # be trusted", which describes the guard rather than telling
+                    # anybody what to do. "Everyone should get Monday off" came
+                    # back with a sentence about Anita Desai, whom the sender had
+                    # never mentioned, and no hint of what would work instead.
+                    f"it does not say whose availability it is \u2014 "
+                    f"'{draft.person}' was filled in rather than read from your "
+                    "words. Write it about yourself, as in 'I cannot teach "
+                    "Monday period 1'.",
                 ),
             }
         )
@@ -600,6 +666,7 @@ def parse_constraints(
         return ParseOutcome(
             fell_back=True,
             fallback_reason="no availability statement found in the message",
+            guidance=week_help(text, instance),
             reply=reply,
             raw=reply.text,
         )
