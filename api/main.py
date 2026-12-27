@@ -762,6 +762,11 @@ def create_app(state: AppState) -> FastAPI:
                     "id": c.id,
                     "person_id": c.course_id,
                     "description": c.description,
+                    # An admin looking at this list could not tell a refusal
+                    # from a preference, which matters most when deciding what
+                    # to relax: a preference is already free to break.
+                    "strength": c.strength,
+                    "binding": c.is_hard,
                     "when": describe_atoms(
                         c.forbidden_atoms,
                         inst.problem.grid,

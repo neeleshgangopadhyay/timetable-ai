@@ -24,6 +24,7 @@ import pytest
 
 from core.schema import parse_institution
 from llm.client import FakeChatClient, LlmError
+from core.constraints import RelaxableConstraint, problem_with
 from llm.parse import (
     Draft,
     build_prompt,
@@ -677,3 +678,198 @@ def test_the_prompt_names_the_sender_and_still_withholds_the_roster():
 def test_without_a_speaker_the_prompt_says_nothing_about_one():
     _system, user = build_prompt("I cannot teach Tuesday afternoons", _school())
     assert "sent by" not in user
+
+
+# ==========================================================================
+# SOFT MEANS SOFT
+# ==========================================================================
+#
+# FOUND ON THE LIVE SITE. Anita Desai submitted "I would prefer not to teach
+# Monday mornings" and was told, correctly, that it was recorded as (soft).
+# What was stored was a constraint described as "cannot teach Mon periods 1-2"
+# whose forbidden_atoms blocked those periods absolutely, with no strength
+# field anywhere on it. The solver could not have told a preference from a
+# refusal even in principle.
+#
+# Three separate consequences, all from one root -- strength was reported to
+# the teacher and then discarded:
+#
+#   1. a preference blocked atoms outright, so a politely phrased request was
+#      MORE restrictive than a blunt one;
+#   2. preferences counted against the two-hard-block limit, so three mild
+#      requests locked a teacher out while two blunt ones did not;
+#   3. the limit's message said "3 hard blocks" when one of them was a
+#      preference -- which is how it was noticed.
+#
+# This is the Session 8 shape again: a request accepted, reported recorded, and
+# then treated as something other than what the reply said.
+
+def soft_reply(person: str = "Anita Nair", day: str = "Mon", periods=(1, 2)) -> str:
+    return _reply([{
+        "person": person, "days": [day], "periods": list(periods),
+        "whole_day": False, "strength": "soft",
+        "quote": "would prefer not to teach Monday mornings",
+    }])
+
+
+def hard_reply(person: str = "Anita Nair", day: str = "Tue", periods=(1,)) -> str:
+    return _reply([{
+        "person": person, "days": [day], "periods": list(periods),
+        "whole_day": False, "strength": "hard",
+        "quote": "cannot teach Tuesday period 1",
+    }])
+
+
+def test_a_preference_is_stored_as_a_preference_not_a_refusal():
+    instance = _school()
+    client = FakeChatClient([soft_reply()])
+    outcome = parse_constraints(
+        "I would prefer not to teach Monday mornings", instance, client,
+        speaker="Anita Nair", check_feasibility=False,
+    )
+    stored = outcome.interpretations[0].constraint
+
+    assert outcome.interpretations[0].strength == "soft"
+    assert stored.strength == "soft"
+    assert stored.is_hard is False
+    assert "would prefer not to" in stored.description
+    assert "cannot teach" not in stored.description, (
+        "the stored description contradicted the word the teacher was given"
+    )
+
+
+def test_a_preference_removes_nothing_from_the_solver_s_domain():
+    """
+    THE TEST THAT MATTERS. A preference that narrowed a domain would be a
+    refusal wearing a softer word: it could make a week infeasible, and it
+    would surface in a conflict report as a cause the teacher never intended.
+    """
+    instance = _school()
+    before = {
+        event_id: len(event.allowed_atoms)
+        for event_id, event in problem_with(instance, [], frozenset()).events.items()
+    }
+
+    # RAJESH, who is the only person on this fixture who teaches. My first
+    # version put the preference on Anita, who teaches nothing -- so no event
+    # could change whatever the code did, and the test passed against a
+    # deliberately broken build. A fixture that cannot trigger the behaviour it
+    # names is not a test. (Third time in this project; see the build log.)
+    outcome = parse_constraints(
+        "I would prefer not to teach Monday mornings", instance,
+        FakeChatClient([soft_reply(person="Rajesh Sharma")]),
+        speaker="Rajesh Sharma", check_feasibility=False,
+    )
+    kept = list(merge_accepted(instance, outcome))
+    after = {
+        event_id: len(event.allowed_atoms)
+        for event_id, event in problem_with(
+            instance, kept, frozenset(c.id for c in kept)
+        ).events.items()
+    }
+
+    assert kept, "the preference must still be recorded"
+    assert after == before, "a preference forbade atoms"
+
+    # GUARD THE GUARD: the same atoms as a HARD block must move this fixture,
+    # or "nothing changed" proves nothing.
+    hard = parse_constraints(
+        "I cannot teach Monday mornings", instance,
+        FakeChatClient([hard_reply(person="Rajesh Sharma", day="Mon", periods=(1, 2))]),
+        speaker="Rajesh Sharma", check_feasibility=False,
+    )
+    both = list(merge_accepted(instance, hard))
+    moved = problem_with(instance, both, frozenset(c.id for c in both)).events
+    assert any(len(moved[e].allowed_atoms) < before[e] for e in before), (
+        "this fixture cannot be changed by any constraint, so the test above is inert"
+    )
+
+
+def test_a_refusal_still_removes_exactly_its_own_atoms():
+    """
+    The other half: making soft harmless must not make hard harmless.
+
+    RAJESH, not Anita. On this fixture only Rajesh Sharma teaches anything, so
+    a constraint on anyone else forbids nothing and the test would pass against
+    a broken implementation -- which is how my first version of it passed
+    nothing at all.
+    """
+    instance = _school()
+    before = {
+        event_id: len(event.allowed_atoms)
+        for event_id, event in problem_with(instance, [], frozenset()).events.items()
+    }
+
+    outcome = parse_constraints(
+        "I cannot teach Tuesday period 1", instance,
+        FakeChatClient([hard_reply(person="Rajesh Sharma")]),
+        speaker="Rajesh Sharma", check_feasibility=False,
+    )
+    kept = list(merge_accepted(instance, outcome))
+    after = problem_with(instance, kept, frozenset(c.id for c in kept)).events
+
+    assert kept[0].is_hard
+    hit = [e for e in before if len(after[e].allowed_atoms) < before[e]]
+    assert hit, "a refusal forbade nothing"
+
+
+def test_a_constraint_with_no_strength_given_is_hard():
+    """
+    Backward compatibility, and the safe default. Every constraint read from a
+    schema file, and every one built before the field existed, must keep the
+    meaning it already had -- defaulting to soft would silently unblock real
+    refusals.
+    """
+    bare = RelaxableConstraint(
+        id="c1", kind="unavailability", description="x cannot teach Mon",
+        course_id="p3", forbidden_atoms=frozenset({0, 1}),
+    )
+    assert bare.strength == "hard"
+    assert bare.is_hard is True
+
+
+def test_preferences_do_not_count_against_the_hard_block_limit():
+    """
+    A teacher who phrases three requests politely was locked out after two,
+    while one who phrased them bluntly was not. Backwards, and the message said
+    "3 hard blocks" when one was a preference.
+    """
+    instance = _school()
+
+    for reply in (soft_reply(periods=(1,)), soft_reply(day="Tue", periods=(2,)),
+                  soft_reply(day="Mon", periods=(3,))):
+        outcome = parse_constraints(
+            "I would prefer not to teach then", instance, FakeChatClient([reply]),
+            speaker="Anita Nair", check_feasibility=False,
+        )
+        instance.constraints = list(merge_accepted(instance, outcome))
+
+    assert len([c for c in instance.constraints if not c.is_hard]) >= 1
+
+    # Three preferences on file; a first HARD block must still be allowed.
+    outcome = parse_constraints(
+        "I cannot teach Tuesday period 1", instance, FakeChatClient([hard_reply()]),
+        speaker="Anita Nair", check_feasibility=False,
+    )
+    assert outcome.interpretations[0].status == "ok", (
+        outcome.interpretations[0].questions or outcome.interpretations[0].problems
+    )
+
+
+def test_the_limit_still_counts_real_refusals():
+    """The guard must not have been removed, only corrected."""
+    instance = _school()
+    # Mon and Tue only: this fixture's week has no Wednesday, and asking for one
+    # is rejected long before the limit is ever consulted.
+    for day, period in (("Mon", 1), ("Tue", 2), ("Mon", 3)):
+        outcome = parse_constraints(
+            f"I cannot teach {day} period {period}", instance,
+            FakeChatClient([hard_reply(day=day, periods=(period,))]),
+            speaker="Anita Nair", check_feasibility=False,
+        )
+        last = outcome.interpretations[0]
+        if outcome.accepted:
+            instance.constraints = list(merge_accepted(instance, outcome))
+
+    assert last.status == "needs_confirmation", "the third hard block was not questioned"
+    assert "hard blocks" in " ".join(last.questions)

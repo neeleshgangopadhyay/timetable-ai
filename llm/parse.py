@@ -474,19 +474,37 @@ def interpret(
         )
 
     rendered = _describe(atoms, instance)
+    # THE WORD AND THE STORED OBJECT MUST AGREE. This was built before strength
+    # was consulted and hardcoded "cannot teach", so a preference was reported
+    # soft and filed as a refusal -- in its description as well as its effect.
+    who = instance.people[person_id].name
     constraint = RelaxableConstraint(
         id=constraint_id,
         kind="unavailability",
-        description=f"{instance.people[person_id].name} cannot teach {rendered}",
+        description=(
+            f"{who} cannot teach {rendered}"
+            if draft.strength == "hard"
+            else f"{who} would prefer not to teach {rendered}"
+        ),
         course_id=person_id,
         forbidden_atoms=atoms,
+        strength=draft.strength,
     )
 
     # 4. Is this one hard block too many? A policy, not a law — and asked
     #    rather than enforced, because the teacher may want to withdraw an
     #    earlier one instead.
     if draft.strength == "hard":
-        existing_hard = [c for c in instance.constraints if c.course_id == person_id]
+        # `c.is_hard` is the whole fix. Without it this counted preferences as
+        # hard blocks, so a teacher who phrased three requests politely was
+        # locked out after two -- while one who phrased them bluntly was not.
+        # The message then told them they had "3 hard blocks" when one was a
+        # preference, which is how it was found.
+        existing_hard = [
+            c
+            for c in instance.constraints
+            if c.course_id == person_id and c.is_hard
+        ]
         if len(existing_hard) >= max_hard_per_person:
             return Interpretation(
                 **{

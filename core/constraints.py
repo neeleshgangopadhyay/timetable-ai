@@ -54,6 +54,21 @@ class RelaxableConstraint:
     course_id: str
     forbidden_atoms: frozenset[int]
 
+    # HARD REFUSES, SOFT PREFERS -- and until this field existed the difference
+    # was reported to the teacher and then thrown away. A preference was stored
+    # with the same forbidden_atoms as a refusal, described as "cannot teach",
+    # and enforced absolutely; the only trace of its softness was the word in
+    # the reply. Found on the live site: "I would prefer not to teach Monday
+    # mornings" blocked Monday mornings outright.
+    #
+    # Defaults to "hard" so every constraint read from a schema file, and every
+    # one built before this field existed, keeps the meaning it already had.
+    strength: str = "hard"
+
+    @property
+    def is_hard(self) -> bool:
+        return self.strength == "hard"
+
     def __str__(self) -> str:
         return f"{self.id}: {self.description}"
 
@@ -203,9 +218,15 @@ def problem_with(
         instance, "baseline_atoms", None
     )
 
+    # ONLY HARD CONSTRAINTS NARROW A DOMAIN. A preference that removed atoms
+    # would be a refusal wearing a softer word: it could make a week infeasible,
+    # and it would appear in a conflict report as a cause the teacher never
+    # intended. Preferences are carried on the instance so they can be shown,
+    # counted and -- when the soft cost learns to read them -- weighted; they
+    # simply never forbid anything.
     forbidden_by_course: dict[str, set[int]] = {}
     for constraint in constraints:
-        if constraint.id in active_ids:
+        if constraint.id in active_ids and constraint.is_hard:
             forbidden_by_course.setdefault(constraint.course_id, set()).update(
                 constraint.forbidden_atoms
             )
