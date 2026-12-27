@@ -22,6 +22,9 @@ it calls the same API, so the wake-up wait still applies to the first request.
 **562 tests**, CI green on three Python versions. Every role has been walked end
 to end on the live site — administrator, two teachers, two students.
 
+**[WALKTHROUGH.md](WALKTHROUGH.md)** is a ten-minute click-by-click run through
+all five accounts, with the exact values to type.
+
 ---
 
 ## What it does
