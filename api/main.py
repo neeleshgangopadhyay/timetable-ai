@@ -135,6 +135,16 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    # THE JOIN CODE, which only RegisterResponse used to carry. Signing in
+    # returned everything about the person and nothing about the institution,
+    # so the page rendered "at join code" followed by an empty element -- which
+    # reads as broken rather than missing. Found on the live site by signing in
+    # instead of registering.
+    #
+    # Returning it gives nothing away: the caller has just typed this code and
+    # proved a password against it, and it is already a signed claim in the
+    # token being handed back.
+    code: str
     person_id: str
     name: str
     roles: list[str]
@@ -563,6 +573,7 @@ def create_app(state: AppState) -> FastAPI:
                 account.person_id, account.name, account.roles, store.secret,
                 tenant=tenant.code,
             ),
+            code=tenant.code,
             person_id=account.person_id,
             name=account.name,
             roles=sorted(account.roles),

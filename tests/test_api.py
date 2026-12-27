@@ -512,3 +512,43 @@ def test_an_unconstrained_teacher_is_unaffected_by_somebody_elses_request():
 
     others = client.get("/timetable", headers=token(client, "t2")).json()
     assert others["count"] == 2, "the untouched teacher lost lessons"
+
+def test_signing_in_returns_the_join_code_as_registering_does():
+    """
+    FOUND ON THE LIVE SITE, by signing in instead of registering.
+
+    RegisterResponse carried `code`; TokenResponse did not. So the page's header
+    rendered "Signed in as t_anita_desai at join code" followed by an EMPTY
+    element -- which reads as broken rather than merely absent, and leaves a
+    returning teacher unable to see which institution they are in. On a
+    deliberately multi-tenant system, where the code is the only thing naming
+    the tenant to a human, that is the one field worth returning.
+
+    It gives nothing away: the caller has just typed that code and proved a
+    password against it, and it is already a signed claim inside the very token
+    being handed back.
+    """
+    client = build()
+    body = client.post(
+        "/auth/login", json={"code": CODE, "person_id": "dean", "password": PASSWORD}
+    ).json()
+
+    assert body["code"] == CODE, "the join code must come back with the token"
+    assert body["person_id"] == "dean"
+
+
+def test_the_code_returned_on_sign_in_matches_the_one_inside_the_token():
+    """
+    Two sources for one fact, so they must agree. The header shows `code`, while
+    every later request is authorised from the token's `tenant` claim. If those
+    ever disagreed the page would name one institution and act on another.
+    """
+    import jwt as pyjwt
+
+    client = build()
+    body = client.post(
+        "/auth/login", json={"code": CODE, "person_id": "dean", "password": PASSWORD}
+    ).json()
+
+    claims = pyjwt.decode(body["access_token"], options={"verify_signature": False})
+    assert claims["tenant"] == body["code"]
