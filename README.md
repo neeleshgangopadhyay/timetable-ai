@@ -6,6 +6,22 @@ or, when no timetable can exist, the specific requests that collide are named.
 
 The hard part is not the timetable. It is the answer when there isn't one.
 
+**[Try it → timetable-ai-hk2l.onrender.com](https://timetable-ai-hk2l.onrender.com/)**
+
+The instance is on a free tier and sleeps after fifteen idle minutes, so the
+first load can take **up to a minute** while it wakes. Register an institution
+of your own from the front page — the six-step form takes about a minute and
+needs no API key. There are no standing demo credentials to publish: accounts
+live in memory and a redeploy clears them, so any password printed here would be
+wrong by the time you read it.
+
+The page alone, which never sleeps, is at
+**[neeleshgangopadhyay.github.io/timetable-ai](https://neeleshgangopadhyay.github.io/timetable-ai/)**;
+it calls the same API, so the wake-up wait still applies to the first request.
+
+**562 tests**, CI green on three Python versions. Every role has been walked end
+to end on the live site — administrator, two teachers, two students.
+
 ---
 
 ## What it does
@@ -206,6 +222,85 @@ because `bcrypt` is a C extension and `passlib` imports `crypt`, removed in 3.13
 
 ---
 
+---
+
+## Using it
+
+Four steps, three kinds of account. Nothing below needs an API key except the
+plain-English box in step 2, which has a form beside it that does the same job.
+
+### 1. An administrator sets the institution up
+
+Open the site and choose **Administrator**. The form asks, in six steps:
+
+| Step | What it wants |
+|---|---|
+| **The week** | which days run, how many periods, when the day starts, how long a period is |
+| **Breaks** | after which period, and for how many minutes |
+| **Rooms** | name, kind (classroom, lab, hall), and how many each seats |
+| **Classes** | name and size — Class 6, Year 9, Nursery A |
+| **Teachers** | name and the subjects each one teaches |
+| **Lessons** | subject, class, teacher, how many periods a week, single or double |
+
+As you fill it in, a running total compares **periods of teaching to place**
+against **room-periods available**, and warns at 90% — a week that fits exactly
+is the most fragile one a school can have, so it says so before you find out the
+hard way.
+
+Everything you type is kept in the browser as you go, so a reload or a sleeping
+server does not cost you the form. **The password is never stored.**
+
+Submitting creates the institution and returns a **join code**. Staff and
+students need it to create their own accounts.
+
+### 2. Teachers say when they cannot teach
+
+A teacher signs up with the join code, then writes a sentence in their own
+words:
+
+```
+I cannot teach on Wednesday afternoons
+I would prefer not to teach Monday mornings
+I am not available Tuesday period 1
+```
+
+A language model turns the sentence into a proposed constraint; **five
+deterministic checks then decide whether it can be granted**, and the model
+decides none of them. One of the five refuses any name the sender did not type,
+which is why an instruction embedded in the message is refused rather than
+obeyed.
+
+The reply says exactly what was recorded, including whether it was read as a
+**refusal** or a **preference** — those are different, and the difference is
+kept all the way to the solver.
+
+If a request would make the week impossible, it is refused with **the specific
+set of requests that collide**, not a generic failure.
+
+### 3. The administrator closes the window and generates
+
+The admin page shows how many teachers have answered. Closing the window stops
+further submissions; generating without closing it warns first, because a
+timetable built mid-collection will not reflect the requests still coming in.
+
+Generating runs as a background job and reports **lessons placed, hard
+violations, unplaced lessons and the time taken**.
+
+### 4. Everyone reads their own week
+
+- **The administrator** sees the whole school: every lesson, with its class,
+  room and teacher. Two classes running in the same period appear stacked in one
+  cell, so a clash cannot hide behind a tidy-looking grid.
+- **A teacher** sees only their own lessons.
+- **A student** sees only their own class's week, with no controls at all.
+
+The filtering is enforced by the server, not by hiding buttons: a timetable is
+filtered by the caller's own claim in the signed token, and **the route takes no
+person parameter**, so there is nothing to edit in a URL to reach somebody
+else's week.
+
+---
+
 ## Running it
 
 ```
@@ -232,10 +327,19 @@ python -m uvicorn api.server:app --reload --port 8000
 Then open <http://127.0.0.1:8000/>. The interactive docs are at `/docs`.
 
 Register a demo institution in one command, which saves re-typing it every time
-the server restarts:
+the server restarts — a free instance keeps everything in memory, so each
+redeploy starts empty:
 
 ```
 python -m api.seed
+```
+
+`examples/greenfield-school.json` is the school used for the walkthrough: three
+days, four periods, two teachers, two rooms, two classes, twelve lessons. It
+seeds a running instance and prints the join code and every sign-in id:
+
+```
+python -m api.seed --url https://timetable-ai-hk2l.onrender.com --file examples/greenfield-school.json --password <choose-one>
 ```
 
 Plain-English input needs an OpenAI-compatible provider. Put the key in a
