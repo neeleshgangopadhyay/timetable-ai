@@ -147,8 +147,12 @@ a{color:var(--accent)}
   background:var(--card)}
 table.week{border-collapse:separate;border-spacing:0;width:100%;min-width:640px;
   font-size:.79rem;table-layout:fixed}
+/* MIDDLE, not top. A period holding two classes makes its whole row double
+   height, and with top alignment the single lessons either side of it pinned
+   themselves to the ceiling above a pool of empty space -- which reads as
+   something that failed to load rather than as a quiet period. */
 table.week th,table.week td{border-right:1px solid var(--grid-line);
-  border-bottom:1px solid var(--grid-line);padding:0;vertical-align:top}
+  border-bottom:1px solid var(--grid-line);padding:0;vertical-align:middle}
 table.week th:last-child,table.week td:last-child{border-right:0}
 table.week tr:last-child th,table.week tr:last-child td{border-bottom:0}
 table.week thead th{background:var(--tint-deep);padding:9px 8px;text-align:center;
@@ -170,7 +174,7 @@ table.week td.closed{background:#e4eaf0}
    reads as one column rather than as ragged left edges. The accent bar stays on
    the left to mark a booked slot at a glance. */
 .cell{padding:8px 9px;min-height:54px;border-left:3px solid var(--accent);
-  text-align:center}
+  text-align:center;box-sizing:border-box}
 /* TWO CLASSES IN ONE PERIOD stack in the same cell, and without a rule between
    them they read as one lesson with too many lines. */
 .cell + .cell{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px}
