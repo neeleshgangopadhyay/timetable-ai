@@ -1,0 +1,43 @@
+{
+  "name": "Priya Menon",
+  "password": "greenfield2026",
+  "title": "principal",
+  "teaches": false,
+  "institution": {
+    "institution": { "name": "Greenfield School", "type": "school" },
+    "grid": {
+      "day_start": "09:00",
+      "period_minutes": 45,
+      "days": [
+        { "name": "Mon", "periods": 4 },
+        { "name": "Tue", "periods": 4 },
+        { "name": "Wed", "periods": 4 }
+      ],
+      "breaks": [{ "after_period": 2, "minutes": 15, "name": "Break" }]
+    },
+    "people": [
+      { "id": "t_anita_desai", "name": "Anita Desai", "roles": ["teacher"] },
+      { "id": "t_vikram_rao", "name": "Vikram Rao", "roles": ["teacher"] }
+    ],
+    "rooms": [
+      { "id": "r_room_1", "name": "Room 1", "kind": "classroom", "capacity": 40 },
+      { "id": "r_room_2", "name": "Room 2", "kind": "classroom", "capacity": 40 }
+    ],
+    "groups": [
+      { "id": "g_class_6", "name": "Class 6", "size": 30 },
+      { "id": "g_class_7", "name": "Class 7", "size": 30 }
+    ],
+    "activities": [
+      { "id": "a_maths_6", "subject": "Mathematics", "teacher": "t_anita_desai",
+        "group": "g_class_6", "sessions": 3, "duration_periods": 1, "min_days": 3 },
+      { "id": "a_maths_7", "subject": "Mathematics", "teacher": "t_anita_desai",
+        "group": "g_class_7", "sessions": 3, "duration_periods": 1, "min_days": 3 },
+      { "id": "a_english_6", "subject": "English", "teacher": "t_vikram_rao",
+        "group": "g_class_6", "sessions": 2, "duration_periods": 1, "min_days": 2 },
+      { "id": "a_english_7", "subject": "English", "teacher": "t_vikram_rao",
+        "group": "g_class_7", "sessions": 2, "duration_periods": 1, "min_days": 2 },
+      { "id": "a_science_6", "subject": "Science", "teacher": "t_vikram_rao",
+        "group": "g_class_6", "sessions": 2, "duration_periods": 1, "min_days": 2 }
+    ]
+  }
+}
