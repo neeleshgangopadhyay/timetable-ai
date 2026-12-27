@@ -19,6 +19,7 @@ compares two ids, but because there is no person parameter to pass -- the filter
 is the caller's own `sub` claim.
 """
 
+import time
 import json
 
 import pytest
@@ -552,3 +553,56 @@ def test_the_code_returned_on_sign_in_matches_the_one_inside_the_token():
 
     claims = pyjwt.decode(body["access_token"], options={"verify_signature": False})
     assert claims["tenant"] == body["code"]
+
+
+def test_closing_the_window_answers_in_the_same_shape_as_reading_it():
+    """
+    FOUND ON THE LIVE SITE. "2 of 2 submitted." became "2 of 0 submitted." the
+    moment the admin closed the window.
+
+    POST /window returned open/received/outstanding and omitted "expected",
+    while GET /window returns it. The page renders `${win.expected || 0}`, so a
+    MISSING field became a confident zero rather than a blank -- the worst way
+    for a gap to show, because it reads as a fact.
+
+    Asserting the KEY SETS match, rather than listing them here, so a field
+    added to one and not the other fails immediately. This is the third bug of
+    exactly this shape today: TokenResponse without the join code, adopt()
+    without "signin", and this.
+    """
+    client = build()
+    head = token(client, "dean")
+
+    reading = client.get("/window", headers=head).json()
+    closing = client.post("/window", json={"open": False}, headers=head).json()
+
+    assert closing["expected"] == reading["expected"]
+    assert set(reading) - {"submitted"} <= set(closing), (
+        f"POST /window is missing {sorted(set(reading) - {'submitted'} - set(closing))}"
+    )
+
+
+def test_a_timetable_row_says_which_class_the_lesson_is_for():
+    """
+    On an administrator's whole-week view every cell read "Mathematics / Room 2
+    / Anita Desai" with no way to tell one class's maths from another's. For a
+    teacher or a student the class is implicit; for the person looking at the
+    whole school it is the single most important field.
+    """
+    client = build()
+    head = token(client, "dean")
+    client.post("/window", json={"open": False}, headers=head)
+
+    started = client.post("/solve", headers=head)
+    assert started.status_code == 202, started.text
+    for _ in range(300):
+        poll = client.get(f"/solve/{started.json()['job_id']}", headers=head).json()
+        if poll.get("status") in ("done", "failed", "error"):
+            break
+        time.sleep(0.1)
+    assert poll["status"] == "done", poll
+
+    rows = client.get("/timetable", headers=head).json()["rows"]
+    assert rows, "no rows to check"
+    assert all("group" in r for r in rows), "a row omits the class"
+    assert any(r["group"] for r in rows), "every row's class is empty"

@@ -663,8 +663,16 @@ def create_app(state: AppState) -> FastAPI:
         tenant: Tenant = Depends(tenant_of),
     ) -> dict:
         tenant.window_open = body.open
+        # THE SAME SHAPE AS GET /window, deliberately. This used to omit
+        # "expected", and the page renders `${win.expected || 0}` -- so closing
+        # the window turned "2 of 2 submitted" into "2 of 0 submitted". A
+        # missing field became a confident zero rather than a blank.
+        #
+        # Two responses describing one thing, one of them short a field: the
+        # same shape as TokenResponse omitting the join code.
         return {
             "open": tenant.window_open,
+            "expected": len(tenant.teachers()),
             "received": len(tenant.submitted_by),
             "outstanding": tenant.outstanding(),
         }
@@ -927,6 +935,16 @@ def create_app(state: AppState) -> FastAPI:
                     "teacher": (
                         inst.people[activity.teacher_id].name
                         if activity and activity.teacher_id in inst.people
+                        else None
+                    ),
+                    # WHO THE LESSON IS FOR. On an administrator's whole-week
+                    # view every cell read "Mathematics / Room 2 / Anita Desai"
+                    # with no way to tell Class 6's maths from Class 7's. For a
+                    # teacher or a student the class is implicit; for the person
+                    # looking at the whole school it is the point.
+                    "group": (
+                        inst.groups[activity.group_id].name
+                        if activity and activity.group_id in inst.groups
                         else None
                     ),
                 }

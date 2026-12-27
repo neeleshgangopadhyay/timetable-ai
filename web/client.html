@@ -1296,7 +1296,8 @@ function weekGrid(rows) {
         `<td${here.span > 1 ? ` rowspan="${here.span}"` : ""}>
            <div class="cell">
              <span class="sub">${esc(r.subject)}</span>
-             <span class="meta">${esc(r.room)}${r.teacher ? "<br>" + esc(r.teacher) : ""}
+             <span class="meta">${r.group ? esc(r.group) + "<br>" : ""}${esc(r.room)}${
+               r.teacher ? "<br>" + esc(r.teacher) : ""}
              ${here.span > 1 ? `<br>${esc(r.minutes)} min (double)` : ""}</span>
            </div></td>`
       );
@@ -1334,9 +1335,10 @@ function plainList(rows) {
   // The fallback when the week's shape is unavailable. Still readable, still
   // honest about being a list rather than a timetable.
   return `<table><thead><tr><th>Day</th><th>Starts</th><th>Subject</th>
-    <th>Room</th><th>Who</th></tr></thead><tbody>` +
+    <th>Class</th><th>Room</th><th>Who</th></tr></thead><tbody>` +
     rows.map(r => `<tr><td>${esc(r.day)}</td><td>${esc(r.starts)}</td>
-      <td><strong>${esc(r.subject)}</strong></td><td>${esc(r.room)}</td>
+      <td><strong>${esc(r.subject)}</strong></td><td>${esc(r.group || "")}</td>
+      <td>${esc(r.room)}</td>
       <td>${esc(r.teacher || "")}</td></tr>`).join("") + "</tbody></table>";
 }
 
