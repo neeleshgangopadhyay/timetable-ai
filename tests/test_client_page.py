@@ -1245,3 +1245,85 @@ def test_adopting_a_session_leaves_only_the_home_pane_showing(tmp_path):
         tmp_path,
     )
     assert shown == ["home"], shown
+
+
+@needs_node
+def test_two_classes_in_one_period_are_both_drawn(tmp_path):
+    """
+    FOUND BY A HUMAN READING THE GRID. The header said twelve lessons placed;
+    ten were on the page.
+
+    The slot map was keyed by day and period ALONE and held a single lesson, so
+    the second class to be written into a period overwrote the first and it
+    vanished -- while the footer went on reporting it as shown. A whole-school
+    view has two classes running at once as a matter of course; the only reason
+    it survived this long is that an earlier solve happened to spread twelve
+    lessons across twelve separate periods.
+
+    Built by hand rather than solved, because the point is what the RENDERER
+    does with two rows in one slot -- and a solver that chose not to overlap
+    would quietly make this test prove nothing. That has already happened three
+    times in this project, so the overlap is constructed here and asserted.
+    """
+    data = {
+        "institution": {
+            "days": [{"name": "Mon", "periods": 2, "starts": ["09:00", "09:45"]}],
+            "breaks": [],
+        },
+        "rows": [
+            {"subject": "Mathematics", "day": "Mon", "starts": "09:00",
+             "minutes": 45, "room": "Room 1", "teacher": "Anita", "group": "Class 6"},
+            {"subject": "English", "day": "Mon", "starts": "09:00",
+             "minutes": 45, "room": "Room 2", "teacher": "Vikram", "group": "Class 7"},
+        ],
+    }
+    out = run_js(
+        """
+        institution = DATA.institution;
+        const html = weekGrid(DATA.rows);
+        console.log(JSON.stringify({ html }));
+        """,
+        data,
+        tmp_path,
+    )
+    html = out["html"]
+
+    assert "Class 6" in html, "the first class was overwritten and lost"
+    assert "Class 7" in html, "the second class is missing"
+    assert "Mathematics" in html and "English" in html
+    assert "2 sessions shown" in html, (
+        "the footer must count what it DREW, not what it was handed"
+    )
+
+
+@needs_node
+def test_the_footer_owns_up_when_a_lesson_will_not_fit_the_grid(tmp_path):
+    """
+    A row whose day or start time matches nothing in the week is skipped by two
+    bare `continue`s. That is defensible -- it cannot be drawn -- but the footer
+    claimed it had been shown, which is how ten lessons passed for twelve.
+    """
+    data = {
+        "institution": {
+            "days": [{"name": "Mon", "periods": 1, "starts": ["09:00"]}],
+            "breaks": [],
+        },
+        "rows": [
+            {"subject": "Mathematics", "day": "Mon", "starts": "09:00",
+             "minutes": 45, "room": "Room 1", "teacher": "Anita", "group": "Class 6"},
+            {"subject": "English", "day": "Sat", "starts": "09:00",
+             "minutes": 45, "room": "Room 2", "teacher": "Vikram", "group": "Class 7"},
+        ],
+    }
+    out = run_js(
+        """
+        institution = DATA.institution;
+        console.log(JSON.stringify({ html: weekGrid(DATA.rows) }));
+        """,
+        data,
+        tmp_path,
+    )
+    assert "1 session shown" in out["html"]
+    assert "could not be placed" in out["html"], (
+        "a dropped lesson must be admitted, not silently absorbed"
+    )

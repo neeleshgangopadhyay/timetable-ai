@@ -171,6 +171,9 @@ table.week td.closed{background:#e4eaf0}
    the left to mark a booked slot at a glance. */
 .cell{padding:8px 9px;min-height:54px;border-left:3px solid var(--accent);
   text-align:center}
+/* TWO CLASSES IN ONE PERIOD stack in the same cell, and without a rule between
+   them they read as one lesson with too many lines. */
+.cell + .cell{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px}
 .cell .sub{font-weight:700;display:block;line-height:1.25;color:var(--ink);
   text-align:center;font-size:.82rem}
 .cell .meta{color:var(--muted);font-size:.72rem;display:block;margin-top:3px;
@@ -1248,8 +1251,21 @@ function weekGrid(rows) {
   const days = institution.days;
   const maxPeriods = Math.max(...days.map(d => d.periods));
 
-  // (day index, period index) -> the lesson there, plus how many periods it covers
+  // (day index, period index) -> EVERY lesson in that slot.
+  //
+  // This used to hold ONE lesson and key it by day and period alone, so when two
+  // classes had a lesson in the same period the second overwrote the first and
+  // the first vanished from the page -- while the footer went on reporting it as
+  // shown. A whole-school view has two classes running at once as a matter of
+  // course; the only reason it went unnoticed is that an earlier solve happened
+  // to spread twelve lessons across twelve separate periods.
+  //
+  // A view that can hide a lesson can hide a CLASH -- one teacher in two rooms,
+  // two classes in one -- which is the single thing a timetable exists to make
+  // visible. So a slot is a LIST, and everything in it is drawn.
   const at = {};
+  const covered = {};
+  let drawn = 0;
   for (const row of rows) {
     const d = days.findIndex(x => x.name === row.day);
     if (d < 0) continue;
@@ -1264,8 +1280,19 @@ function weekGrid(rows) {
     for (let q = p; q < days[d].periods; q++) {
       if (hhmm(days[d].starts[q]) < until) span++; else break;
     }
-    at[`${d}|${p}`] = { row, span: Math.max(1, span) };
-    for (let q = p + 1; q < p + Math.max(1, span); q++) at[`${d}|${q}`] = "covered";
+    (at[`${d}|${p}`] = at[`${d}|${p}`] || []).push({ row, span: Math.max(1, span) });
+    drawn++;
+  }
+
+  // A cell spans rows only when ONE lesson sits in it. Two lessons of unequal
+  // length cannot both span, so neither does -- each still says so in its own
+  // text, which is honest where a stretched cell would not be.
+  for (const key of Object.keys(at)) {
+    const here = at[key];
+    if (here.length !== 1 || here[0].span < 2) continue;
+    const d = Number(key.split("|")[0]);
+    const p = Number(key.split("|")[1]);
+    for (let q = p + 1; q < p + here[0].span; q++) covered[`${d}|${q}`] = true;
   }
 
   const breakAfter = {};
@@ -1287,19 +1314,22 @@ function weekGrid(rows) {
         cells.push('<td class="closed"></td>');
         continue;
       }
+      if (covered[`${d}|${p}`]) continue;     // the cell above spans into this one
       const here = at[`${d}|${p}`];
-      if (here === "covered") continue;        // the cell above spans into this one
       if (!here) { cells.push('<td class="free"></td>'); continue; }
 
-      const r = here.row;
+      const span = here.length === 1 ? here[0].span : 1;
       cells.push(
-        `<td${here.span > 1 ? ` rowspan="${here.span}"` : ""}>
-           <div class="cell">
+        `<td${span > 1 ? ` rowspan="${span}"` : ""}>` +
+        here.map(one => {
+          const r = one.row;
+          return `<div class="cell">
              <span class="sub">${esc(r.subject)}</span>
              <span class="meta">${r.group ? esc(r.group) + "<br>" : ""}${esc(r.room)}${
                r.teacher ? "<br>" + esc(r.teacher) : ""}
-             ${here.span > 1 ? `<br>${esc(r.minutes)} min (double)` : ""}</span>
-           </div></td>`
+             ${one.span > 1 ? `<br>${esc(r.minutes)} min (double)` : ""}</span>
+           </div>`;
+        }).join("") + `</td>`
       );
     }
 
@@ -1327,7 +1357,10 @@ function weekGrid(rows) {
       <span><i class="free"></i>free</span>
       <span><i class="rest"></i>break</span>
       <span><i class="closed"></i>the day does not run that late</span>
-      <span>${rows.length} session${rows.length === 1 ? "" : "s"} shown</span>
+      <span>${drawn} session${drawn === 1 ? "" : "s"} shown${
+        drawn < rows.length
+          ? ` &mdash; ${rows.length - drawn} could not be placed on this grid`
+          : ""}</span>
     </div>`;
 }
 
